@@ -12,13 +12,13 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Gaming Optimisation Toolkit")]
 [assembly: AssemblyProduct("Gaming Optimisation Toolkit")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 namespace GamingToolkit
 {
     class AppEntry
     {
-        public string Name, Note; public string[] Processes; public bool Custom;
+        public string Name, Note; public string[] Processes; public bool Custom, Detected;
         public AppEntry(string name, string note, params string[] processes) { Name = name; Note = note; Processes = processes; }
     }
 
@@ -233,8 +233,8 @@ namespace GamingToolkit
             AddButton(p, "Balanced power plan", () => Start("Changing power plan", () => kit.SetBalanced()));
 
             appList = MakeList("Application", "Memory", "Note");
-            Remember(appList, settings.Apps, i => ((AppEntry)i.Tag).Name);
-            var a = AddPage("Close apps", "Tick the apps you don't need while gaming. Your ticks are used by Get ready to game.", appList);
+            appList.RowChecked += AppTicked;
+            var a = AddPage("Close apps", "Open apps are listed first. Tick any to close while gaming; ticked apps stay listed after they close.", appList);
             AddButton(a, "Close ticked apps", CloseApps);
             AddButton(a, "Add app...", AddApp);
             AddButton(a, "Remove added app", RemoveApp);
@@ -356,15 +356,60 @@ namespace GamingToolkit
         void RefreshApps()
         {
             appList.Clear();
-            var rows = AllApps().Select(app => new { app, procs = Running(app) }).OrderBy(x => x.procs.Count == 0).ToList();
+            var snapshot = processSource();
+            var listed = AllApps();
+            string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            listed.AddRange(OpenApps.Find(snapshot, listed.SelectMany(a => a.Processes), listed.Select(a => a.Name), windows, Process.GetCurrentProcess().Id)
+                .Select(o => new AppEntry(o.Name, "", o.Process) { Detected = true }));
+            var rows = listed.Select(app =>
+            {
+                var mine = snapshot.Where(p => app.Processes.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+                return new { app, open = mine.Count > 0, memory = mine.Sum(p => p.Memory) };
+            })
+            // Closed apps are only shown if you ticked them or added them yourself.
+            .Where(x => x.open || settings.Apps.Contains(x.app.Name) || x.app.Custom)
+            .OrderByDescending(x => x.open).ThenByDescending(x => x.memory).ThenBy(x => x.app.Name);
             foreach (var row in rows)
             {
-                long memory = row.procs.Sum(p => { try { return p.WorkingSet64; } catch { return 0L; } });
-                string use = row.procs.Count == 0 ? "Not running" : Cleaner.Size(memory);
-                var item = new Row(row.app.Name, use, row.app.Note) { Tag = row.app };
+                var item = new Row(row.app.Name, row.open ? Cleaner.Size(row.memory) : "Not running", row.app.Note) { Tag = row.app };
                 appList.Add(item);
                 item.Checked = settings.Apps.Contains(row.app.Name);
             }
+        }
+
+        // Every program running for this user, read once per refresh.
+        static List<ProcInfo> Snapshot()
+        {
+            int session = Process.GetCurrentProcess().SessionId;
+            var result = new List<ProcInfo>();
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.SessionId != session) continue;
+                    var info = new ProcInfo { Id = p.Id, Name = p.ProcessName, Memory = p.WorkingSet64, HasWindow = p.MainWindowHandle != IntPtr.Zero };
+                    if (info.HasWindow)
+                    {
+                        try { info.Path = p.MainModule.FileName; info.Description = p.MainModule.FileVersionInfo.FileDescription; }
+                        catch { }
+                    }
+                    result.Add(info);
+                }
+                catch { }       // the process ended or cannot be read
+            }
+            return result;
+        }
+
+        // Remembers an open app when it is ticked, so it can be closed next time too.
+        void AppTicked(Row row)
+        {
+            if (loading) return;
+            var app = (AppEntry)row.Tag;
+            if (app.Detected && row.Checked && !settings.Custom.Any(c => c.Name == app.Name))
+                settings.Custom.Add(new CustomApp { Name = app.Name, Process = app.Processes[0], Auto = true });
+            if (!row.Checked) settings.Custom.RemoveAll(c => c.Auto && c.Name == app.Name);
+            Settings.Tick(settings.Apps, app.Name, row.Checked);
+            SaveSettings();
         }
 
         void CloseApps()

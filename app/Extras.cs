@@ -15,6 +15,7 @@ namespace GamingToolkit
         Settings settings;
         string settingsFile;
         bool loading;                       // true while the app itself is setting ticks
+        Func<List<ProcInfo>> processSource = Snapshot;
         CheckBox highPerfBox, gameModeBox;
         ChipCard appCard, serviceCard;
         Button themeButton;
@@ -115,7 +116,7 @@ namespace GamingToolkit
 
         List<AppEntry> AllApps()
         {
-            return Apps.Concat(settings.Custom.Select(c => new AppEntry(c.Name, "Added by you", c.Process) { Custom = true })).ToList();
+            return Apps.Concat(settings.Custom.Select(c => new AppEntry(c.Name, c.Auto ? "" : "Added by you", c.Process) { Custom = !c.Auto, Detected = c.Auto })).ToList();
         }
 
         // Returns null on success, otherwise the reason it was refused.
@@ -123,8 +124,17 @@ namespace GamingToolkit
         {
             process = (process ?? "").Trim();
             if (ProcessRules.IsProtected(process)) return "That is a Windows, security or graphics process, so it cannot be added.";
-            if (AllApps().Any(a => a.Processes.Contains(process, StringComparer.OrdinalIgnoreCase) || string.Equals(a.Name, process, StringComparison.OrdinalIgnoreCase)))
-                return process + " is already in the list.";
+            AppEntry existing = AllApps().FirstOrDefault(a => a.Processes.Contains(process, StringComparer.OrdinalIgnoreCase) || string.Equals(a.Name, process, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                // A built-in app that is closed and unticked is hidden, so ticking it brings it into view.
+                if (settings.Apps.Contains(existing.Name)) return existing.Name + " is already ticked.";
+                var remembered = settings.Custom.FirstOrDefault(c => c.Name == existing.Name);
+                if (remembered != null) return existing.Name + " is already in the list.";
+                Settings.Tick(settings.Apps, existing.Name, true);
+                SaveSettings();
+                return null;
+            }
             settings.Custom.Add(new CustomApp { Name = process, Process = process });
             Settings.Tick(settings.Apps, process, true);
             SaveSettings();
@@ -176,7 +186,7 @@ namespace GamingToolkit
         void RemoveApp()
         {
             AppEntry app = appList.Selected == null ? null : (AppEntry)appList.Selected.Tag;
-            if (app == null || !app.Custom) { status.Text = "Click the name of an app you added, then Remove added app."; return; }
+            if (app == null || !settings.Custom.Any(c => c.Name == app.Name)) { status.Text = "Click the name of an app you added or ticked yourself, then Remove added app. Built-in apps can just be unticked."; return; }
             if (!Confirm("Remove " + app.Name + " from the list? The program itself is not affected.")) return;
             settings.Custom.RemoveAll(c => c.Name == app.Name);
             Settings.Tick(settings.Apps, app.Name, false);

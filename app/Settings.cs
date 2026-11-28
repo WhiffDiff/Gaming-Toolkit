@@ -7,7 +7,37 @@ using System.Web.Script.Serialization;
 
 namespace GamingToolkit
 {
-    public class CustomApp { public string Name { get; set; } public string Process { get; set; } }
+    // Auto means it was remembered because it was ticked while open; unticking forgets it.
+    public class CustomApp { public string Name { get; set; } public string Process { get; set; } public bool Auto { get; set; } }
+
+    public class ProcInfo { public int Id; public string Name; public bool HasWindow; public string Path; public string Description; public long Memory; }
+
+    public class OpenApp { public string Name; public string Process; }
+
+    public static class OpenApps
+    {
+        // Apps with a window that are not already listed. Windows' own programs, and any whose
+        // location cannot be checked, are left out.
+        public static List<OpenApp> Find(IList<ProcInfo> processes, IEnumerable<string> listedProcesses, IEnumerable<string> listedNames, string windowsFolder, int ownId)
+        {
+            var claimed = new HashSet<string>(listedProcesses, StringComparer.OrdinalIgnoreCase);
+            var names = new HashSet<string>(listedNames, StringComparer.OrdinalIgnoreCase);
+            string windows = (windowsFolder ?? "").TrimEnd('\\', '/');
+            var found = new List<OpenApp>();
+            foreach (ProcInfo p in processes)
+            {
+                if (!p.HasWindow || p.Id == ownId || ProcessRules.IsProtected(p.Name) || claimed.Contains(p.Name)) continue;
+                if (string.IsNullOrEmpty(p.Path)) continue;
+                if (windows.Length > 0 && p.Path.StartsWith(windows, StringComparison.OrdinalIgnoreCase) && p.Path.Length > windows.Length && (p.Path[windows.Length] == '\\' || p.Path[windows.Length] == '/')) continue;
+                string name = (p.Description ?? "").Trim();
+                if (name.Length == 0 || names.Contains(name)) name = p.Name;
+                if (names.Contains(name)) continue;
+                claimed.Add(p.Name); names.Add(name);
+                found.Add(new OpenApp { Name = name, Process = p.Name });
+            }
+            return found;
+        }
+    }
 
     public class Settings
     {
@@ -70,6 +100,11 @@ namespace GamingToolkit
             "msmpeng|nissrv|mpdefendercoreservice|securityhealthservice|securityhealthsystray|smartscreen|trustedinstaller|tiworker|" +
             "nvcontainer|nvdisplay.container|atiesrxx|atieclxx|amdrsserv|radeonsoftware|gamingtoolkit").Split('|'), StringComparer.OrdinalIgnoreCase);
 
-        public static bool IsProtected(string process) { return string.IsNullOrWhiteSpace(process) || Blocked.Contains(process.Trim()); }
+        public static bool IsProtected(string process)
+        {
+            if (string.IsNullOrWhiteSpace(process)) return true;
+            string name = process.Trim();
+            return Blocked.Contains(name) || name.StartsWith("NVIDIA", StringComparison.OrdinalIgnoreCase);
+        }
     }
 }
