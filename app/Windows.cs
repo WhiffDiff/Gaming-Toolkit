@@ -25,7 +25,9 @@ namespace GamingToolkit
 
         public static string System32(string exe) { return Path.Combine(Environment.SystemDirectory, exe); }
 
-        public static int Run(string file, string args, out string output)
+        public const int CommandLimit = 60000;      // milliseconds
+
+        public static int Run(string file, string args, out string output, int limit = CommandLimit)
         {
             var info = new ProcessStartInfo(file, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
             try
@@ -34,14 +36,24 @@ namespace GamingToolkit
                 info.StandardOutputEncoding = oem; info.StandardErrorEncoding = oem;
             }
             catch { }
+            var text = new StringBuilder();
+            var errors = new StringBuilder();
             using (Process p = Process.Start(info))
             {
-                var errors = new StringBuilder();
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) errors.AppendLine(e.Data); };
+                var textEnded = new ManualResetEvent(false);
+                var errorsEnded = new ManualResetEvent(false);
+                p.OutputDataReceived += (s, e) => { if (e.Data == null) textEnded.Set(); else lock (text) text.AppendLine(e.Data); };
+                p.ErrorDataReceived += (s, e) => { if (e.Data == null) errorsEnded.Set(); else lock (errors) errors.AppendLine(e.Data); };
+                p.BeginOutputReadLine();
                 p.BeginErrorReadLine();
-                string text = p.StandardOutput.ReadToEnd();
-                p.WaitForExit();
-                output = (text + errors).Trim();
+                if (!p.WaitForExit(limit))
+                {
+                    try { p.Kill(); } catch { }
+                    throw new System.TimeoutException(Path.GetFileName(file) + " did not finish within " + Math.Max(1, limit / 1000) + " seconds, so it was stopped.");
+                }
+                // Collect the last of the output, without waiting for ever.
+                textEnded.WaitOne(5000); errorsEnded.WaitOne(5000);
+                lock (text) lock (errors) output = (text.ToString() + errors).Trim();
                 return p.ExitCode;
             }
         }
@@ -111,6 +123,56 @@ namespace GamingToolkit
             }
         }
 
+        // True when Windows is set to show apps in dark mode.
+        public static bool AppsUseDarkTheme()
+        {
+            try
+            {
+                object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", null);
+                return v is int && (int)v == 0;
+            }
+            catch { return false; }
+        }
+
+        [DllImport("shell32.dll")]
+        private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+        // The Downloads folder, even if it has been moved.
+        public static string DownloadsFolder()
+        {
+            try
+            {
+                IntPtr pointer;
+                if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out pointer) == 0)
+                    try { return Marshal.PtrToStringUni(pointer); }
+                    finally { Marshal.FreeCoTaskMem(pointer); }
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        }
+
+        [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
+        [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder path, ref int size);
+
+        // The program file behind a process, or null if it cannot be read. Much quicker than
+        // asking for the process's module list.
+        public static string ProcessPath(Process p)
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT)
+                try { return p.MainModule.FileName; } catch { return null; }
+            IntPtr handle = OpenProcess(0x1000, false, p.Id);           // limited query access only
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                var path = new StringBuilder(1024);
+                int size = path.Capacity;
+                return QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+            }
+            finally { CloseHandle(handle); }
+        }
+
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern int SHEmptyRecycleBin(IntPtr hwnd, string root, uint flags);
 
@@ -176,7 +238,13 @@ namespace GamingToolkit
 
         private static IEnumerable<ManagementBaseObject> Query(string wql)
         {
-            using (var searcher = new ManagementObjectSearcher(wql)) return searcher.Get().Cast<ManagementBaseObject>().ToList();
+            using (var searcher = new ManagementObjectSearcher(wql))
+            {
+                searcher.Options.Timeout = TimeSpan.FromSeconds(30);
+                searcher.Options.ReturnImmediately = true;          // needed for the time limit to apply
+                searcher.Options.Rewindable = false;
+                return searcher.Get().Cast<ManagementBaseObject>().ToList();
+            }
         }
 
         public static void Diagnostics(ISystem sys, Action<string> line, Action<int, int> progress)

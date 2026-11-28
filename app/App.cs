@@ -12,13 +12,13 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Gaming Optimisation Toolkit")]
 [assembly: AssemblyProduct("Gaming Optimisation Toolkit")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
 
 namespace GamingToolkit
 {
     class AppEntry
     {
-        public string Name, Note; public string[] Processes; public bool Custom, Detected;
+        public string Name, Note; public string[] Processes; public bool Custom, Detected, Background;
         public AppEntry(string name, string note, params string[] processes) { Name = name; Note = note; Processes = processes; }
     }
 
@@ -67,12 +67,14 @@ namespace GamingToolkit
         TickList appList, serviceList, cleanList;
         LogView diagText, netText, restoreText;
         Label powerLabel;
-        bool busy, closing;
+        bool busy, closing, restoreFailed;
+        const string Credit = "Made by WhiffDiff";
 
         public MainForm(Toolkit toolkit, ISystem system)
         {
             kit = toolkit; sys = system;
             kit.Output = Say;
+            kit.Failed = Failed;
             settingsFile = Path.Combine(kit.DataDir, "settings.json");
             settings = Settings.Load(settingsFile);
             SuspendLayout();
@@ -84,8 +86,8 @@ namespace GamingToolkit
                 if (icon != null) Icon = new Icon(icon, SystemInformation.IconSize);
             BackColor = Color.White;
             ClientSize = new Size(940, 660);
-            MinimumSize = new Size(860, 630);
-            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(860, 640);
+            StartPosition = settings.WindowWidth > 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
 
             BuildPages();
 
@@ -93,20 +95,15 @@ namespace GamingToolkit
             header.Controls.Add(new Label { Text = "Gaming Optimisation Toolkit", AutoSize = true, ForeColor = Color.White, Font = new Font("Segoe UI", 17f, FontStyle.Bold) });
             header.Controls.Add(new Label { Text = "Get your PC ready to play, then put everything back afterwards.  \u00b7  v" + Updates.Current, AutoSize = true, ForeColor = Color.FromArgb(214, 200, 240) });
 
-            themeButton = new RoundButton { Radius = 18, AutoSize = true, MinimumSize = new Size(116, 36), ForeColor = Color.White, BackColor = Dark, Cursor = Cursors.Hand, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 16, 0) };
-            themeButton.FlatAppearance.BorderColor = Color.FromArgb(214, 200, 240);
-            themeButton.Click += (s, e) => ToggleTheme();
-            var updateButton = new RoundButton { Text = "Check for updates", Radius = 18, AutoSize = true, MinimumSize = new Size(140, 36), ForeColor = Color.White, BackColor = Dark, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 10, 0) };
+            var updateButton = new RoundButton { Text = "Check for updates", Radius = 18, AutoSize = true, MinimumSize = new Size(140, 36), ForeColor = Color.White, BackColor = Dark, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 16, 0) };
             updateButton.FlatAppearance.BorderColor = Color.FromArgb(214, 200, 240);
             updateButton.Click += (s, e) => { try { CheckForUpdates(); } catch (Exception ex) { ShowError(ex); } };
-            var banner = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Dark, ForeColor = Color.White, Margin = Padding.Empty, Tag = "header" };
+            var banner = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Dark, ForeColor = Color.White, Margin = Padding.Empty, Tag = "header" };
             banner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             banner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             banner.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             banner.Controls.Add(header, 0, 0);
-            banner.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             banner.Controls.Add(updateButton, 1, 0);
-            banner.Controls.Add(themeButton, 2, 0);
 
             var activity = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty };
             activity.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -119,12 +116,18 @@ namespace GamingToolkit
 
             var picture = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = LoadPicture(), Margin = new Padding(10, 0, 0, 0) };
 
-            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(12, 6, 10, 10), Tag = "soft" };
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty, Padding = new Padding(12, 6, 10, 6), Tag = "soft" };
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
             bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             bottom.Controls.Add(activity, 0, 0);
-            bottom.Controls.Add(picture, 1, 0);
+            var credit = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            credit.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            credit.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            credit.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            credit.Controls.Add(picture, 0, 0);
+            credit.Controls.Add(new Label { Text = Credit, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Margin = new Padding(10, 0, 0, 0), Tag = "heading", Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) }, 0, 1);
+            bottom.Controls.Add(credit, 1, 0);
 
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
@@ -145,8 +148,9 @@ namespace GamingToolkit
             ResumeLayout(false);
             PerformLayout();
 
-            Shown += (s, e) => { ApplyTheme(); ShowPage(0); };
+            Shown += (s, e) => { ApplyTheme(); ShowPage(0); StartupCheck(); };
             FormClosing += OnClosingForm;
+            FormClosed += (s, e) => SaveWindow();
         }
 
         // ---- Layout helpers
@@ -161,7 +165,7 @@ namespace GamingToolkit
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             var heading = new Label { Text = title, AutoSize = true, Tag = "heading", Font = new Font("Segoe UI", 14f, FontStyle.Bold) };
-            var label = new Label { Text = intro, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(3, 3, 3, 8) };
+            var label = new Label { Text = intro, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(3, 3, 3, 8), Visible = intro != null };
             var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
             layout.Controls.Add(heading, 0, 0);
             layout.Controls.Add(label, 0, 1);
@@ -172,7 +176,7 @@ namespace GamingToolkit
             host.Controls.Add(page);
 
             int index = pages.Count - 1;
-            var nav = new NavButton { Text = title, Size = new Size(164, 37), Margin = new Padding(0, 0, 0, 3) };
+            var nav = new NavButton { Text = title, Size = new Size(164, 36), Margin = new Padding(0, 0, 0, 1) };
             nav.Click += (s, e) => ShowPage(index);
             menuButtons.Add(nav);
             menu.Controls.Add(nav);
@@ -210,12 +214,9 @@ namespace GamingToolkit
             panel.Controls.Add(b);
         }
 
-        // A logo.png placed next to the app replaces the built-in picture.
+        // The creator's picture is built into the app and cannot be swapped by adding a file.
         static Image LoadPicture()
         {
-            string custom = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logo.png");
-            try { if (File.Exists(custom)) return new Bitmap(new MemoryStream(File.ReadAllBytes(custom))); }
-            catch { }
             Stream built = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png");
             return built == null ? null : new Bitmap(built);
         }
@@ -249,8 +250,8 @@ namespace GamingToolkit
             cleanList = MakeList("Item", "Size", "Note");
             Remember(cleanList, settings.Cleanup, i => i.Text);
             foreach (var row in new[] {
-                new[] { "Windows temporary files", "", "Over 24 hours old" },
-                new[] { "User temporary files", "", "Over 24 hours old" },
+                new[] { "Windows temporary files", "", AgeNote() },
+                new[] { "User temporary files", "", AgeNote() },
                 new[] { "DirectX shader cache", "", "May cause brief stutter while rebuilding" },
                 new[] { "Thumbnail cache", "", "Files in use are skipped" },
                 new[] { "FiveM cache", "", "Close FiveM first; server files download again" },
@@ -280,8 +281,12 @@ namespace GamingToolkit
             AddButton(r, "Services", () => Start("Restoring services", () => kit.RestoreServices(Progress)));
             AddButton(r, "Power plan", () => Start("Restoring power plan", () => kit.RestorePowerPlan()));
             AddButton(r, "Game Mode", () => Start("Restoring Game Mode", () => kit.RestoreRegistry()));
-            AddButton(r, "Open log folder", () => Process.Start("explorer.exe", "\"" + kit.DataDir + "\""));
+            AddButton(r, "Open log folder", OpenLogFolder);
+
+            BuildSettingsPage();
         }
+
+        void OpenLogFolder() { Process.Start("explorer.exe", "\"" + kit.DataDir + "\""); }
 
         // ---- Background work
 
@@ -294,9 +299,13 @@ namespace GamingToolkit
             Ui(() => bar.Show(done, total));
         }
 
+        int failures;                   // things that did not work during the current task
+        void Failed() { Interlocked.Increment(ref failures); }
+
         void Start(string title, Action work, Action after = null)
         {
             if (busy) return;
+            failures = 0;
             busy = true; host.Enabled = menu.Enabled = false; status.Text = title + "..."; bar.Busy();
             var thread = new Thread(() =>
             {
@@ -305,8 +314,8 @@ namespace GamingToolkit
                 BeginInvoke((Action)(() =>
                 {
                     busy = false; host.Enabled = menu.Enabled = true;
-                    bar.Finish(error == null);
-                    status.Text = title + (error == null ? ": finished" : ": failed");
+                    bar.Finish(error == null && failures == 0);
+                    status.Text = title + (error != null ? ": failed" : failures > 0 ? ": finished with problems, see the messages below" : ": finished");
                     if (error != null) { try { kit.Log("Error: " + error.Message); } catch { } ShowError(error); }
                     try { if (after != null) after(); else RefreshTab(); } catch (Exception e) { ShowError(e); }
                 }));
@@ -334,7 +343,8 @@ namespace GamingToolkit
                 switch (currentPage)
                 {
                     case "Game ready": RefreshReady(); break;
-                    case "Clean up": foreach (Row i in cleanList.Rows) i.Checked = settings.Cleanup.Contains(i.Text); break;
+                    case "Clean up": RefreshCleanup(); break;
+                    case "Settings": RefreshSettings(); break;
                     case "Power": powerLabel.Text = "Active power plan: " + sys.GetActivePlan().Name; break;
                     case "Close apps": RefreshApps(); break;
                     case "Services": RefreshServices(); break;
@@ -347,11 +357,23 @@ namespace GamingToolkit
 
         // ---- Apps
 
-        static List<Process> Running(AppEntry app)
+        // This user's processes with the app's names, whether or not they may be closed.
+        static List<Process> Named(AppEntry app)
         {
             int session = Process.GetCurrentProcess().SessionId;
             return app.Processes.SelectMany(n => Process.GetProcessesByName(n)).Where(p => { try { return p.SessionId == session; } catch { return false; } }).ToList();
         }
+
+        // Those that may be closed, judged by where each program file actually is.
+        static List<Process> Running(AppEntry app) { return Named(app).Where(Allowed).ToList(); }
+
+        static bool Allowed(Process p)
+        {
+            try { return ProcessRules.MayClose(p.ProcessName, WindowsSystem.ProcessPath(p), Environment.GetFolderPath(Environment.SpecialFolder.Windows)); }
+            catch { return false; }
+        }
+
+        static bool Gone(Process p) { try { return p.HasExited; } catch { return false; } }
 
         void RefreshApps()
         {
@@ -360,7 +382,7 @@ namespace GamingToolkit
             var listed = AllApps();
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             listed.AddRange(OpenApps.Find(snapshot, listed.SelectMany(a => a.Processes), listed.Select(a => a.Name), windows, Process.GetCurrentProcess().Id)
-                .Select(o => new AppEntry(o.Name, "", o.Process) { Detected = true }));
+                .Select(o => new AppEntry(o.Name, "", o.Process) { Detected = true, Background = o.Background }));
             var rows = listed.Select(app =>
             {
                 var mine = snapshot.Where(p => app.Processes.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -368,18 +390,25 @@ namespace GamingToolkit
             })
             // Closed apps are only shown if you ticked them or added them yourself.
             .Where(x => x.open || settings.Apps.Contains(x.app.Name) || x.app.Custom)
-            .OrderByDescending(x => x.open).ThenByDescending(x => x.memory).ThenBy(x => x.app.Name);
-            foreach (var row in rows)
+            .OrderByDescending(x => x.open).ThenByDescending(x => x.memory).ThenBy(x => x.app.Name).ToList();
+            foreach (bool background in new[] { false, true })
             {
-                var item = new Row(row.app.Name, row.open ? Cleaner.Size(row.memory) : "Not running", row.app.Note) { Tag = row.app };
-                appList.Add(item);
-                item.Checked = settings.Apps.Contains(row.app.Name);
+                var section = rows.Where(x => x.app.Background == background).ToList();
+                if (section.Count == 0) continue;
+                appList.Add(background ? new Row("Background apps", "No open window, includes system tray apps") { Header = true } : new Row("Apps") { Header = true });
+                foreach (var row in section)
+                {
+                    var item = new Row(row.app.Name, row.open ? Cleaner.Size(row.memory) : "Not running", row.app.Note) { Tag = row.app };
+                    appList.Add(item);
+                    item.Checked = settings.Apps.Contains(row.app.Name);
+                }
             }
         }
 
         // Every program running for this user, read once per refresh.
         static List<ProcInfo> Snapshot()
         {
+            var descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             int session = Process.GetCurrentProcess().SessionId;
             var result = new List<ProcInfo>();
             foreach (Process p in Process.GetProcesses())
@@ -388,10 +417,16 @@ namespace GamingToolkit
                 {
                     if (p.SessionId != session) continue;
                     var info = new ProcInfo { Id = p.Id, Name = p.ProcessName, Memory = p.WorkingSet64, HasWindow = p.MainWindowHandle != IntPtr.Zero };
-                    if (info.HasWindow)
+                    info.Path = WindowsSystem.ProcessPath(p);
+                    if (info.Path != null)
                     {
-                        try { info.Path = p.MainModule.FileName; info.Description = p.MainModule.FileVersionInfo.FileDescription; }
-                        catch { }
+                        string description;
+                        if (!descriptions.TryGetValue(info.Path, out description))
+                        {
+                            try { description = FileVersionInfo.GetVersionInfo(info.Path).FileDescription; } catch { }
+                            descriptions[info.Path] = description;
+                        }
+                        info.Description = description;
                     }
                     result.Add(info);
                 }
@@ -407,14 +442,14 @@ namespace GamingToolkit
             var app = (AppEntry)row.Tag;
             if (app.Detected && row.Checked && !settings.Custom.Any(c => c.Name == app.Name))
                 settings.Custom.Add(new CustomApp { Name = app.Name, Process = app.Processes[0], Auto = true });
-            if (!row.Checked) settings.Custom.RemoveAll(c => c.Auto && c.Name == app.Name);
+            if (!row.Checked) { settings.Custom.RemoveAll(c => c.Auto && c.Name == app.Name); skippedApps.Remove(app.Name); }
             Settings.Tick(settings.Apps, app.Name, row.Checked);
             SaveSettings();
         }
 
         void CloseApps()
         {
-            var chosen = appList.Ticked.Select(i => (AppEntry)i.Tag).Where(x => Running(x).Count > 0).ToList();
+            var chosen = appList.Ticked.Select(i => (AppEntry)i.Tag).Where(x => Named(x).Count > 0).ToList();
             if (chosen.Count == 0) { status.Text = "Tick at least one running application."; return; }
             if (!Confirm("Close: " + string.Join(", ", chosen.Select(x => x.Name)) + "?")) return;
             Start("Closing applications", () =>
@@ -430,15 +465,26 @@ namespace GamingToolkit
         // Runs in the background. Asks before force closing.
         void CloseOne(AppEntry app)
         {
-            var procs = Running(app);
-            foreach (var p in procs) try { if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow(); } catch { }
-            for (int t = 0; t < 20 && Running(app).Count > 0; t++) Thread.Sleep(250);
+            var named = Named(app);
+            var procs = named.Where(Allowed).ToList();
+            // A process that has just exited has no location to read, so it is not counted.
+            int refused = named.Count(p => !procs.Contains(p) && !Gone(p));
+            if (refused > 0)
+            {
+                string notice = "Left alone: " + refused + " process(es) for " + app.Name + " that belong to Windows or whose location could not be checked.";
+                Failed(); kit.Log(notice); Say(notice);
+            }
+            if (procs.Count == 0) return;
+            bool asked = false;             // whether any window could be asked to close
+            foreach (var p in procs) try { if (p.MainWindowHandle != IntPtr.Zero) { p.CloseMainWindow(); asked = true; } } catch { }
+            for (int t = 0; asked && t < 20 && Running(app).Count > 0; t++) Thread.Sleep(250);
             var left = Running(app);
             var tried = new HashSet<int>();
             var errors = new Dictionary<int, string>();
             if (left.Count > 0)
             {
-                if (!Confirm(app.Name + " is still running (it may have minimised to the tray).\n\nForce close it? Unsaved work will be lost.")) { Say(app.Name + " left running."); return; }
+                string why = asked ? " is still running (it may have minimised to the tray)." : " is running in the background, so it cannot be asked to close.";
+                if (!Confirm(app.Name + why + "\n\nForce close it? Unsaved work will be lost.")) { Failed(); Say(app.Name + " left running."); return; }
                 ForceClose(() => Running(app), tried, errors);
             }
             Thread.Sleep(3000);             // some launchers start themselves again after a moment
@@ -446,6 +492,7 @@ namespace GamingToolkit
             string result = remaining.Count == 0 ? "Closed application: " + app.Name + "."
                 : "Could not fully close: " + app.Name + ". " + Describe(remaining, tried, errors)
                   + " Try Exit on its icon near the clock.";
+            if (remaining.Count > 0) Failed();
             kit.Log(result); Say(result);
         }
 
@@ -502,18 +549,27 @@ namespace GamingToolkit
 
         // ---- Cleanup
 
-        static CleanTarget[] Targets()
+        CleanTarget[] Targets()
         {
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             Func<string, string, string> join = (root, child) => string.IsNullOrEmpty(root) ? null : Path.Combine(root, child);
             return new[] {
-                new CleanTarget { Name = "Windows temporary files", Path = join(win, "Temp"), Recurse = true, AgeHours = 24 },
-                new CleanTarget { Name = "User temporary files", Path = join(local, "Temp"), Recurse = true, AgeHours = 24 },
+                new CleanTarget { Name = "Windows temporary files", Path = join(win, "Temp"), Recurse = true, AgeHours = settings.TempHours },
+                new CleanTarget { Name = "User temporary files", Path = join(local, "Temp"), Recurse = true, AgeHours = settings.TempHours },
                 new CleanTarget { Name = "DirectX shader cache", Path = join(local, "D3DSCache"), Recurse = true },
                 new CleanTarget { Name = "Thumbnail cache", Path = join(local, @"Microsoft\Windows\Explorer"), Prefix = "thumbcache_", Suffix = ".db" },
-                Cleaner.FiveM(local)
+                settings.FiveMFolder == null ? Cleaner.FiveM(local) : Cleaner.FiveMAt(Cleaner.ResolveFiveM(settings.FiveMFolder))
             };
+        }
+
+        string AgeNote() { return "Over " + (settings.TempHours == 24 ? "24 hours" : settings.TempHours / 24 + " days") + " old"; }
+
+        void RefreshCleanup()
+        {
+            for (int i = 0; i < 2; i++)
+                if (cleanList.Rows[i].Cells[2] != AgeNote()) { cleanList.SetCell(i, 2, AgeNote()); cleanList.SetCell(i, 1, ""); }
+            foreach (Row i in cleanList.Rows) i.Checked = settings.Cleanup.Contains(i.Text);
         }
 
         // Covers FiveM itself and its helper processes, such as the in-game process.
@@ -561,7 +617,7 @@ namespace GamingToolkit
                 foreach (int index in files)
                 {
                     CleanTarget t = targets[index];
-                    if (index == fiveM && FiveMRunning()) { Say("FiveM cache skipped because FiveM is running."); continue; }
+                    if (index == fiveM && FiveMRunning()) { Failed(); Say("FiveM cache skipped because FiveM is running."); continue; }
                     ScanResult scan = ScanOne(t);
                     int deleted, skipped; long bytes;
                     Ui(() => status.Text = "Cleaning " + t.Name + "...");
@@ -574,6 +630,7 @@ namespace GamingToolkit
                 {
                     Ui(() => { status.Text = "Emptying Recycle Bin..."; bar.Busy(); });
                     int code = WindowsSystem.EmptyRecycleBin();
+                    if (code != 0 && code != unchecked((int)0x8000FFFF)) Failed();      // that code usually means already empty
                     string message = code == 0 ? "Recycle Bin emptied." : "Recycle Bin not emptied (it may already be empty). Code 0x" + code.ToString("X8");
                     kit.Log(message); Say(message);
                 }
@@ -589,6 +646,7 @@ namespace GamingToolkit
             {
                 string text; int code = WindowsSystem.Run(WindowsSystem.System32(exe), args, out text);
                 Append(netText, text);
+                if (code != 0) Failed();
                 kit.Log(exe + " " + args + " (exit code " + code + ").");
             });
         }
@@ -602,19 +660,82 @@ namespace GamingToolkit
             });
         }
 
+        Func<UpdateResult> updateCheck = Updates.Check;
+
         void CheckForUpdates()
         {
             UpdateResult result = null;
-            Start("Checking for updates", () => result = Updates.Check(), () =>
+            Start("Checking for updates", () => result = updateCheck(), () =>
             {
                 RefreshTab();
                 if (result == null) return;
                 Say(result.Message);
                 if (!result.Newer) { MessageBox.Show(this, result.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-                if (MessageBox.Show(this, result.Message + "\n\nOpen the download page?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                    Process.Start("explorer.exe", Updates.DownloadPage);     // opens the browser without administrator rights
+                OfferUpdate(result);
             });
         }
+
+        // Quietly looks for a new version when the app opens. Nothing is said unless there is one.
+        void StartupCheck()
+        {
+            if (!settings.CheckUpdates) return;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    UpdateResult result = updateCheck();
+                    if (!result.Newer) return;
+                    BeginInvoke((Action)(() =>
+                    {
+                        try
+                        {
+                            Say(result.Message);
+                            // Do not interrupt a task that has already been started.
+                            if (busy) Say("Use Check for updates when this task has finished.");
+                            else OfferUpdate(result);
+                        }
+                        catch (Exception e) { ShowError(e); }
+                    }));
+                }
+                catch (InvalidOperationException) { }       // the window closed first
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        bool Ask(string question) { return MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes; }
+
+        void OfferUpdate(UpdateResult update)
+        {
+            if (!update.CanDownload) { if (Ask(update.Message + "\n\nOpen the download page?")) OpenPage(Updates.DownloadPage); return; }
+            if (Ask(update.Message + "\n\nDownload it to your Downloads folder now?")) DownloadUpdate(update);
+        }
+
+        void DownloadUpdate(UpdateResult update)
+        {
+            string saved = null, problem = null;
+            Start("Downloading version " + update.Version, () =>
+            {
+                try { saved = Updates.Download(update, WindowsSystem.DownloadsFolder(), Progress); }
+                catch (Exception e) { problem = e.Message; }
+            }, () =>
+            {
+                RefreshTab();
+                if (saved == null)
+                {
+                    bar.Finish(false); status.Text = "The update was not downloaded.";
+                    kit.Log("Update download failed: " + problem); Say("Update download failed: " + problem);
+                    if (Ask("The update could not be downloaded.\n" + problem + "\n\nOpen the download page instead?")) OpenPage(Updates.DownloadPage);
+                    return;
+                }
+                kit.Log("Downloaded version " + update.Version + " to " + saved); Say("Downloaded and checked: " + saved);
+                MessageBox.Show(this, "Version " + update.Version + " is in your Downloads folder.\n\nTo update: close the toolkit, extract the zip, and replace your old files with the new ones. Your settings are kept.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Process.Start("explorer.exe", "/select,\"" + saved + "\"");
+            });
+        }
+
+        // Opens the browser or a folder through Explorer, so it does not run as administrator.
+        static void OpenPage(string address) { Process.Start("explorer.exe", address); }
 
         void ResetWinsock()
         {
@@ -639,6 +760,7 @@ namespace GamingToolkit
                 string record = Path.Combine(kit.DataDir, "winsock-before-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
                 File.WriteAllText(record, before);
                 int code = WindowsSystem.Run(netsh, "winsock reset", out after);
+                if (code != 0) Failed();
                 Append(netText, after + (code == 0 ? "\nRestart your PC to finish." : ""));
                 kit.Log("Winsock reset (exit code " + code + "). Previous catalogue listed in " + record);
             });
@@ -666,8 +788,10 @@ namespace GamingToolkit
             if (closing || e.CloseReason != CloseReason.UserClosing) return;
             bool pending;
             try { pending = kit.LoadState().Pending; } catch (Exception ex) { ShowError(ex); return; }
-            if (!pending) return;
-            var answer = MessageBox.Show(this, "Restore your original settings before closing?\n\nChoose No if you are about to play. You can restore later.", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (!pending || settings.CloseAction == "Leave") return;
+            // If restoring automatically has already failed once, ask instead of trying for ever.
+            var answer = settings.CloseAction == "Restore" && !restoreFailed ? DialogResult.Yes
+                : MessageBox.Show(this, "Restore your original settings before closing?\n\nChoose No if you are about to play. You can restore later.", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
             if (answer == DialogResult.No) return;
             e.Cancel = true;
             if (answer == DialogResult.Yes)
@@ -675,6 +799,7 @@ namespace GamingToolkit
                 {
                     // Stay open if anything could not be restored, so the message can be read.
                     if (!kit.LoadState().Pending) { closing = true; Close(); }
+                    else { restoreFailed = true; Say("Not everything could be restored. Close again to choose what to do."); }
                 });
         }
 

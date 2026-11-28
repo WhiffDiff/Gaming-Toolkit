@@ -67,7 +67,10 @@ namespace GamingToolkit
             File.AppendAllText(LogFile, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + message + Environment.NewLine);
         }
 
+        public Action Failed = delegate { };        // called once for each thing that did not work
+
         private void Report(string message) { Log(message); Output(message); }
+        private void Fail(string message) { Failed(); Report(message); }
 
         // ---- Saved state. Originals are saved BEFORE a change and kept until restored.
 
@@ -98,28 +101,27 @@ namespace GamingToolkit
 
         // ---- Power plan and Game Mode
 
-        public void SetHighPerformance()
+        public void SetHighPerformance() { ChangePlan(HighPerf, "High performance"); }
+
+        public void SetBalanced() { ChangePlan(Balanced, "Balanced"); }
+
+        // The plan in use before the first change is saved until it is back in use.
+        private void ChangePlan(string guid, string label)
         {
             Plan current = sys.GetActivePlan();
-            if (string.Equals(current.Guid, HighPerf, StringComparison.OrdinalIgnoreCase)) { Output("High performance is already active."); return; }
+            if (string.Equals(current.Guid, guid, StringComparison.OrdinalIgnoreCase)) { Output(label + " is already active."); return; }
             State s = LoadState();
             bool first = string.IsNullOrEmpty(s.PowerPlan);
             if (first) { s.PowerPlan = current.Guid; SaveState(s); }
-            if (!sys.SetPlan(HighPerf))
+            if (!sys.SetPlan(guid))
             {
                 if (first) { s.PowerPlan = null; SaveState(s); }
-                Report("High performance is not available on this PC. Your plan was not changed.");
+                Fail(label + " is not available on this PC. Your plan was not changed.");
                 return;
             }
-            Report("Power plan changed from '" + current.Name + "' (" + current.Guid + ") to High performance.");
-        }
-
-        public void SetBalanced()
-        {
-            if (!sys.SetPlan(Balanced)) { Report("Windows could not activate the Balanced power plan."); return; }
-            State s = LoadState();
-            if (string.Equals(s.PowerPlan, Balanced, StringComparison.OrdinalIgnoreCase)) { s.PowerPlan = null; SaveState(s); }
-            Report("Balanced power plan activated.");
+            // Nothing needs restoring if this change returned to the original plan.
+            if (string.Equals(s.PowerPlan, guid, StringComparison.OrdinalIgnoreCase)) { s.PowerPlan = null; SaveState(s); }
+            Report("Power plan changed from '" + current.Name + "' (" + current.Guid + ") to " + label + ".");
         }
 
         public void EnableGameMode()
@@ -147,7 +149,7 @@ namespace GamingToolkit
         public void StopService(string name)
         {
             if (sys.ServiceStatus(name) != "Running") { Output(name + " is not running."); return; }
-            List<string> dependents = sys.RunningDependents(name);
+            List<string> dependents = AllDependents(name);
             State s = LoadState();
             var added = new List<string>();
             foreach (string n in new[] { name }.Concat(dependents))
@@ -160,11 +162,23 @@ namespace GamingToolkit
             }
             catch (Exception e)
             {
-                Report("Could not stop " + name + ": " + e.Message);
+                Fail("Could not stop " + name + ": " + e.Message);
                 // Forget only the services that are in fact still running.
                 s.Services.RemoveAll(n => added.Contains(n) && sys.ServiceStatus(n) == "Running");
                 SaveState(s);
             }
+        }
+
+        // Everything running that depends on the service, directly or through another service.
+        private List<string> AllDependents(string name)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { name };
+            var found = new List<string>();
+            var queue = new Queue<string>(new[] { name });
+            while (queue.Count > 0)
+                foreach (string dependent in sys.RunningDependents(queue.Dequeue()))
+                    if (seen.Add(dependent)) { found.Add(dependent); queue.Enqueue(dependent); }
+            return found;
         }
 
         // ---- Restore
@@ -182,7 +196,7 @@ namespace GamingToolkit
                 catch (Exception e)
                 {
                     failed.Add(name);
-                    Report("Could not start " + name + " (" + e.Message + "). It stays on the restore list; a restart should also bring it back.");
+                    Fail("Could not start " + name + " (" + e.Message + "). It stays on the restore list; a restart should also bring it back.");
                 }
             }
             s.Services = failed;
@@ -193,7 +207,7 @@ namespace GamingToolkit
         {
             State s = LoadState();
             if (string.IsNullOrEmpty(s.PowerPlan)) { Output("No power plan to restore."); return; }
-            if (!sys.SetPlan(s.PowerPlan)) { Report("Could not restore the saved power plan. Choose one in Control Panel > Power Options."); return; }
+            if (!sys.SetPlan(s.PowerPlan)) { Fail("Could not restore the saved power plan. Choose one in Control Panel > Power Options."); return; }
             Report("Restored power plan " + s.PowerPlan + ".");
             s.PowerPlan = null;
             SaveState(s);
@@ -213,7 +227,7 @@ namespace GamingToolkit
                     else if (sys.GetGameBarValue(r.Name).HasValue) sys.DeleteGameBarValue(r.Name);
                     Report("Restored setting " + r.Name + ".");
                 }
-                catch (Exception e) { failed.Add(r); Report("Could not restore " + r.Name + ": " + e.Message); }
+                catch (Exception e) { failed.Add(r); Fail("Could not restore " + r.Name + ": " + e.Message); }
             }
             s.Registry = failed;
             SaveState(s);
@@ -277,6 +291,7 @@ namespace GamingToolkit
     {
         public List<FileInfo> Files = new List<FileInfo>();
         public List<string> Folders = new List<string>();
+        public List<string> Roots = new List<string>();     // the folders that were scanned
         public long Bytes;
     }
 
@@ -294,7 +309,7 @@ namespace GamingToolkit
             {
                 if (string.IsNullOrEmpty(path) || !System.IO.Path.IsPathRooted(path)) continue;
                 var root = new DirectoryInfo(path);
-                if (root.Exists && !IsLink(root)) queue.Enqueue(root);
+                if (root.Exists && !IsLink(root)) { queue.Enqueue(root); result.Roots.Add(root.FullName); }
             }
             int seen = 0;
             while (queue.Count > 0)
@@ -334,12 +349,66 @@ namespace GamingToolkit
         public static CleanTarget FiveM(string localAppData)
         {
             if (string.IsNullOrEmpty(localAppData)) return new CleanTarget { Name = "FiveM cache" };
-            string data = new[] { "FiveM", "FiveM.app", "data" }.Aggregate(localAppData, System.IO.Path.Combine);
+            return FiveMAt(new[] { "FiveM", "FiveM.app" }.Aggregate(localAppData, System.IO.Path.Combine));
+        }
+
+        // The same, for a "FiveM.app" folder chosen on the Settings page.
+        public static CleanTarget FiveMAt(string appFolder)
+        {
+            if (string.IsNullOrEmpty(appFolder)) return new CleanTarget { Name = "FiveM cache" };
+            string data = System.IO.Path.Combine(appFolder, "data");
             Func<string, string> under = child => System.IO.Path.Combine(data, child);
             return new CleanTarget {
                 Name = "FiveM cache", Recurse = true, KeepFolder = "game", Path = under("server-cache"),
                 MorePaths = new[] { under("server-cache-priv"), System.IO.Path.Combine(under("cache"), "browser"), System.IO.Path.Combine(under("cache"), "subprocess") }
             };
+        }
+
+        // Accepts the "FiveM.app" folder, the folder holding it, or its "data" folder.
+        // Returns the "FiveM.app" folder, or null if this does not look like FiveM.
+        public static string ResolveFiveM(string chosen)
+        {
+            if (string.IsNullOrEmpty(chosen) || !System.IO.Path.IsPathRooted(chosen)) return null;
+            string trimmed = chosen.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            var candidates = new List<string> { chosen, System.IO.Path.Combine(chosen, "FiveM.app") };
+            if (string.Equals(System.IO.Path.GetFileName(trimmed), "data", StringComparison.OrdinalIgnoreCase)) candidates.Add(System.IO.Path.GetDirectoryName(trimmed));
+            foreach (string folder in candidates)
+            {
+                if (string.IsNullOrEmpty(folder)) continue;
+                string data = System.IO.Path.Combine(folder, "data");
+                if (!Directory.Exists(data)) continue;
+                bool named = string.Equals(new DirectoryInfo(folder).Name, "FiveM.app", StringComparison.OrdinalIgnoreCase);
+                if (named || Directory.Exists(System.IO.Path.Combine(data, "server-cache")) || Directory.Exists(System.IO.Path.Combine(data, "server-cache-priv")))
+                    return folder;
+            }
+            return null;
+        }
+
+        // True only if the path is still inside one of the scanned folders and neither it nor
+        // any folder leading to it has since been replaced by a junction or symbolic link.
+        public static bool StillSafe(string path, IEnumerable<string> roots)
+        {
+            char slash = System.IO.Path.DirectorySeparatorChar;
+            string full = System.IO.Path.GetFullPath(path);
+            foreach (string r in roots)
+            {
+                string root = System.IO.Path.GetFullPath(r).TrimEnd(slash);
+                if (!full.StartsWith(root + slash, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    // Every part of the path, right up to the drive.
+                    for (string part = full; !string.IsNullOrEmpty(part); part = System.IO.Path.GetDirectoryName(part))
+                    {
+                        // A linked folder above the scanned one (a moved user profile) was there already.
+                        if (part.Length < root.Length) break;
+                        if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) return false;
+                    }
+                    return true;
+                }
+                catch (IOException) { return false; }
+                catch (UnauthorizedAccessException) { return false; }
+            }
+            return false;
         }
 
         public static void Delete(ScanResult scan, out int deleted, out int skipped, out long bytes, Action<int, int> progress = null)
@@ -351,16 +420,16 @@ namespace GamingToolkit
                 FileInfo f = scan.Files[i];
                 try
                 {
+                    f.Refresh();
                     long length = f.Length;
-                    if (f.IsReadOnly) f.IsReadOnly = false;
-                    f.Delete();
+                    if (!StillSafe(f.FullName, scan.Roots) || !SafeDelete.File(f.FullName, scan.Roots)) { skipped++; continue; }
                     deleted++; bytes += length;
                 }
                 catch { skipped++; }
             }
-            // Deepest folders first. Non-recursive delete only succeeds on empty folders.
+            // Deepest folders first. Only empty folders are removed.
             foreach (string folder in scan.Folders.OrderByDescending(p => p.Length))
-                try { Directory.Delete(folder, false); } catch { }
+                try { if (StillSafe(folder, scan.Roots)) SafeDelete.Folder(folder, scan.Roots); } catch { }
         }
 
         public static string Size(double b)

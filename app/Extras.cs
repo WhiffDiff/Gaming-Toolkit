@@ -1,4 +1,4 @@
-// Game ready page, added apps, and light / dark mode.
+// Game ready page, added apps, and the light and dark colours.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,7 +18,9 @@ namespace GamingToolkit
         Func<List<ProcInfo>> processSource = Snapshot;
         CheckBox highPerfBox, gameModeBox;
         ChipCard appCard, serviceCard;
-        Button themeButton;
+        // Left out of "Get ready to game" until the toolkit is closed. Never saved.
+        readonly HashSet<string> skippedApps = new HashSet<string>(), skippedServices = new HashSet<string>();
+        Func<bool> windowsIsDark = WindowsSystem.AppsUseDarkTheme;
 
         void SaveSettings()
         {
@@ -32,6 +34,7 @@ namespace GamingToolkit
             {
                 if (loading) return;
                 Settings.Tick(saved, key(row), row.Checked);
+                if (!row.Checked) skippedServices.Remove(key(row));
                 SaveSettings();
             };
         }
@@ -46,7 +49,9 @@ namespace GamingToolkit
             gameModeBox.CheckedChanged += (s, e) => { settings.GameMode = gameModeBox.Checked; SaveSettings(); RefreshReady(); };
             appCard = new ChipCard("Apps to close") { Dock = DockStyle.Fill, Margin = new Padding(3, 3, 5, 3) };
             serviceCard = new ChipCard("Services to stop") { Dock = DockStyle.Fill, Margin = new Padding(5, 3, 3, 3) };
-            var note = new Label { Text = "Undo changes restores services, power plan and Game Mode. It does not reopen closed apps.", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Tag = "muted", Margin = new Padding(3, 6, 3, 6) };
+            appCard.Toggled += name => ToggleSkip(skippedApps, name);
+            serviceCard.Toggled += name => ToggleSkip(skippedServices, name);
+            var note = new Label { Text = "\u00d7 skips an item until you close the toolkit. + adds it back.\nUndo changes restores services, power plan and Game Mode. It does not reopen closed apps.", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Right, Tag = "muted", Margin = new Padding(3, 6, 3, 6) };
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -67,13 +72,23 @@ namespace GamingToolkit
         List<AppEntry> ChosenApps() { return AllApps().Where(a => settings.Apps.Contains(a.Name)).ToList(); }
         List<ServiceEntry> ChosenServices() { return Services.Where(x => settings.Services.Contains(x.Name)).ToList(); }
 
+        // Ticked and not skipped: what "Get ready to game" will act on.
+        List<AppEntry> ActiveApps() { return ChosenApps().Where(a => !skippedApps.Contains(a.Name)).ToList(); }
+        List<ServiceEntry> ActiveServices() { return ChosenServices().Where(x => !skippedServices.Contains(x.Name)).ToList(); }
+
+        void ToggleSkip(HashSet<string> skipped, string key)
+        {
+            if (!skipped.Remove(key)) skipped.Add(key);
+            RefreshReady();
+        }
+
         string Plan()
         {
-            var apps = ChosenApps(); var services = ChosenServices();
+            var apps = ActiveApps(); var services = ActiveServices();
             var lines = new List<string> { "Apps to close (if running):" };
-            lines.AddRange(apps.Count == 0 ? new[] { "  none ticked" } : apps.Select(a => "  " + a.Name));
+            lines.AddRange(apps.Count == 0 ? new[] { "  none" } : apps.Select(a => "  " + a.Name));
             lines.Add(""); lines.Add("Services to stop:");
-            lines.AddRange(services.Count == 0 ? new[] { "  none ticked" } : services.Select(x => "  " + x.Label));
+            lines.AddRange(services.Count == 0 ? new[] { "  none" } : services.Select(x => "  " + x.Label));
             lines.Add(""); lines.Add("High performance: " + (settings.HighPerf ? "yes" : "no"));
             lines.Add("Game Mode: " + (settings.GameMode ? "turn on" : "leave as it is"));
             return string.Join(Environment.NewLine, lines);
@@ -81,13 +96,13 @@ namespace GamingToolkit
 
         void RefreshReady()
         {
-            appCard.SetItems(ChosenApps().Select(a => a.Name));
-            serviceCard.SetItems(ChosenServices().Select(x => x.Label));
+            appCard.SetItems(ChosenApps().Select(a => new Chip { Key = a.Name, Label = a.Name, Skipped = skippedApps.Contains(a.Name) }));
+            serviceCard.SetItems(ChosenServices().Select(x => new Chip { Key = x.Name, Label = x.Label, Skipped = skippedServices.Contains(x.Name) }));
         }
 
         void GetReady()
         {
-            var apps = ChosenApps(); var services = ChosenServices();
+            var apps = ActiveApps(); var services = ActiveServices();
             bool power = settings.HighPerf, mode = settings.GameMode;
             if (apps.Count == 0 && services.Count == 0 && !power && !mode) { status.Text = "Nothing is selected yet."; return; }
             if (!Confirm("Get ready to game?\n\n" + Plan().Replace("\r", ""))) return;
@@ -98,18 +113,17 @@ namespace GamingToolkit
         void RunReady(List<AppEntry> apps, List<ServiceEntry> services, bool power, bool mode)
         {
             var steps = new List<Action>();
-            foreach (AppEntry app in apps) { AppEntry a = app; steps.Add(() => { if (Running(a).Count > 0) CloseOne(a); }); }
+            foreach (AppEntry app in apps) { AppEntry a = app; steps.Add(() => { if (Named(a).Count > 0) CloseOne(a); }); }
             foreach (ServiceEntry service in services) { string n = service.Name; steps.Add(() => kit.StopService(n)); }
             if (power) steps.Add(() => kit.SetHighPerformance());
             if (mode) steps.Add(() => kit.EnableGameMode());
-            int problems = 0;
             for (int i = 0; i < steps.Count; i++)
             {
                 Progress(i, steps.Count);
                 try { steps[i](); }
-                catch (Exception e) { problems++; kit.Log("Error: " + e.Message); Say("Step failed: " + e.Message); }
+                catch (Exception e) { Failed(); kit.Log("Error: " + e.Message); Say("Step failed: " + e.Message); }
             }
-            Say(problems == 0 ? "Finished. Check the messages above, then enjoy your game." : "Finished with " + problems + " failed step(s). See the messages above.");
+            Say(failures == 0 ? "Finished. Check the messages above, then enjoy your game." : "Finished, but " + failures + " thing(s) did not work. See the messages above.");
         }
 
         // ---- Added apps
@@ -190,6 +204,7 @@ namespace GamingToolkit
             if (!Confirm("Remove " + app.Name + " from the list? The program itself is not affected.")) return;
             settings.Custom.RemoveAll(c => c.Name == app.Name);
             Settings.Tick(settings.Apps, app.Name, false);
+            skippedApps.Remove(app.Name);
             SaveSettings();
             RefreshTab();
         }
@@ -207,8 +222,8 @@ namespace GamingToolkit
             if (!OnWindows || !c.IsHandleCreated) return;
             try
             {
-                if (c is Form) { int on = settings.Dark ? 1 : 0; DwmSetWindowAttribute(c.Handle, 20, ref on, 4); }
-                else SetWindowTheme(c.Handle, settings.Dark ? "DarkMode_Explorer" : "Explorer", null);
+                if (c is Form) { int on = Palette.Dark ? 1 : 0; DwmSetWindowAttribute(c.Handle, 20, ref on, 4); }
+                else SetWindowTheme(c.Handle, Palette.Dark ? "DarkMode_Explorer" : "Explorer", null);
             }
             catch { }
         }
@@ -219,7 +234,7 @@ namespace GamingToolkit
             {
                 string role = c.Tag as string;
                 if (role == "header") continue;                 // the purple header looks the same in both modes
-                if (role == "soft") c.BackColor = Palette.Soft;
+                if (role == "soft" || role == "card") c.BackColor = Palette.Soft;
                 if (role == "page") c.BackColor = Palette.Page;
                 if (role == "heading") c.ForeColor = Palette.Heading;
                 if (role == "muted") c.ForeColor = Palette.Muted;
@@ -231,6 +246,8 @@ namespace GamingToolkit
                     button.FlatAppearance.BorderColor = Palette.Accent;
                 }
                 if (c is ListBox) { c.BackColor = Palette.Field; c.ForeColor = Palette.Text; NativeTheme(c); }
+                var scroller = c as ScrollableControl;
+                if (role == "scroll" && scroller != null) NativeTheme(scroller);
                 var log = c as LogView;
                 if (log != null) log.ApplyColors();
                 else ThemeControls(c);
@@ -240,23 +257,28 @@ namespace GamingToolkit
 
         void ThemeDialog(Form dialog)
         {
-            Palette.Dark = settings.Dark;
             dialog.BackColor = Palette.Page; dialog.ForeColor = Palette.Text;
             ThemeControls(dialog);
             dialog.HandleCreated += (s, e) => NativeTheme(dialog);
         }
 
+        bool WantsDark() { return settings.Theme == "Dark" || (settings.Theme == "Windows" && windowsIsDark()); }
+
         void ApplyTheme()
         {
-            Palette.Dark = settings.Dark;
+            settings.Dark = Palette.Dark = WantsDark();
             BackColor = Palette.Page; ForeColor = Palette.Text;
             ThemeControls(this);
             PaintMenu();
-            themeButton.Text = settings.Dark ? "Light mode" : "Dark mode";
             NativeTheme(this);
         }
 
-        void ToggleTheme() { settings.Dark = !settings.Dark; SaveSettings(); ApplyTheme(); }
-
+        // Follows Windows when its light or dark setting is changed while the app is open.
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            const int SettingChanged = 0x1A;
+            if (m.Msg == SettingChanged && settings != null && settings.Theme == "Windows" && menuButtons.Count > 0 && WantsDark() != Palette.Dark) ApplyTheme();
+        }
     }
 }
