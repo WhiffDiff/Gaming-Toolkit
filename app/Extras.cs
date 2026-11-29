@@ -102,6 +102,7 @@ namespace GamingToolkit
 
         void GetReady()
         {
+            Observe(processSource());
             var apps = ActiveApps(); var services = ActiveServices();
             bool power = settings.HighPerf, mode = settings.GameMode;
             if (apps.Count == 0 && services.Count == 0 && !power && !mode) { status.Text = "Nothing is selected yet."; return; }
@@ -113,7 +114,7 @@ namespace GamingToolkit
         void RunReady(List<AppEntry> apps, List<ServiceEntry> services, bool power, bool mode)
         {
             var steps = new List<Action>();
-            foreach (AppEntry app in apps) { AppEntry a = app; steps.Add(() => { if (Named(a).Count > 0) CloseOne(a); }); }
+            if (apps.Count > 0) steps.Add(() => CloseMany(apps, null));      // asks once about any that will not close
             foreach (ServiceEntry service in services) { string n = service.Name; steps.Add(() => kit.StopService(n)); }
             if (power) steps.Add(() => kit.SetHighPerformance());
             if (mode) steps.Add(() => kit.EnableGameMode());
@@ -124,89 +125,6 @@ namespace GamingToolkit
                 catch (Exception e) { Failed(); kit.Log("Error: " + e.Message); Say("Step failed: " + e.Message); }
             }
             Say(failures == 0 ? "Finished. Check the messages above, then enjoy your game." : "Finished, but " + failures + " thing(s) did not work. See the messages above.");
-        }
-
-        // ---- Added apps
-
-        List<AppEntry> AllApps()
-        {
-            return Apps.Concat(settings.Custom.Select(c => new AppEntry(c.Name, c.Auto ? "" : "Added by you", c.Process) { Custom = !c.Auto, Detected = c.Auto })).ToList();
-        }
-
-        // Returns null on success, otherwise the reason it was refused.
-        string AddCustom(string process)
-        {
-            process = (process ?? "").Trim();
-            if (ProcessRules.IsProtected(process)) return "That is a Windows, security or graphics process, so it cannot be added.";
-            AppEntry existing = AllApps().FirstOrDefault(a => a.Processes.Contains(process, StringComparer.OrdinalIgnoreCase) || string.Equals(a.Name, process, StringComparison.OrdinalIgnoreCase));
-            if (existing != null)
-            {
-                // A built-in app that is closed and unticked is hidden, so ticking it brings it into view.
-                if (settings.Apps.Contains(existing.Name)) return existing.Name + " is already ticked.";
-                var remembered = settings.Custom.FirstOrDefault(c => c.Name == existing.Name);
-                if (remembered != null) return existing.Name + " is already in the list.";
-                Settings.Tick(settings.Apps, existing.Name, true);
-                SaveSettings();
-                return null;
-            }
-            settings.Custom.Add(new CustomApp { Name = process, Process = process });
-            Settings.Tick(settings.Apps, process, true);
-            SaveSettings();
-            return null;
-        }
-
-        static string[] RunningNames()
-        {
-            int session = Process.GetCurrentProcess().SessionId;
-            return Process.GetProcesses()
-                .Where(p => { try { return p.SessionId == session; } catch { return false; } })
-                .Select(p => { try { return p.ProcessName; } catch { return null; } })
-                .Where(n => !ProcessRules.IsProtected(n)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n).ToArray();
-        }
-
-        void AddApp()
-        {
-            string chosen = null;
-            using (var dialog = new Form { Text = "Add an app", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, AutoScaleMode = AutoScaleMode.Dpi })
-            {
-                var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(12) };
-                var list = new ListBox { Width = 320, Height = 240, BorderStyle = BorderStyle.FixedSingle };
-                list.Items.AddRange(RunningNames());
-                var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
-                AddButton(row, "Add selected", () => { if (list.SelectedItem != null) { chosen = (string)list.SelectedItem; dialog.DialogResult = DialogResult.OK; } });
-                AddButton(row, "Browse...", () =>
-                {
-                    using (var open = new OpenFileDialog { Filter = "Programs (*.exe)|*.exe", Title = "Choose a program" })
-                    {
-                        if (open.ShowDialog(dialog) != DialogResult.OK) return;
-                        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar;
-                        if (open.FileName.StartsWith(windows, StringComparison.OrdinalIgnoreCase)) { MessageBox.Show(dialog, "Programs in the Windows folder cannot be added."); return; }
-                        chosen = Path.GetFileNameWithoutExtension(open.FileName); dialog.DialogResult = DialogResult.OK;
-                    }
-                });
-                var cancel = new RoundButton { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(90, 36), Tag = "secondary" };
-                row.Controls.Add(cancel); dialog.CancelButton = cancel;
-                panel.Controls.Add(new Label { AutoSize = true, Text = "Pick a running program, or browse for its .exe file.\nOnly add programs you know are safe to close." });
-                panel.Controls.Add(list); panel.Controls.Add(row);
-                dialog.Controls.Add(panel);
-                ThemeDialog(dialog);
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
-            }
-            string problem = AddCustom(chosen);
-            if (problem != null) MessageBox.Show(this, problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            RefreshTab();
-        }
-
-        void RemoveApp()
-        {
-            AppEntry app = appList.Selected == null ? null : (AppEntry)appList.Selected.Tag;
-            if (app == null || !settings.Custom.Any(c => c.Name == app.Name)) { status.Text = "Click the name of an app you added or ticked yourself, then Remove added app. Built-in apps can just be unticked."; return; }
-            if (!Confirm("Remove " + app.Name + " from the list? The program itself is not affected.")) return;
-            settings.Custom.RemoveAll(c => c.Name == app.Name);
-            Settings.Tick(settings.Apps, app.Name, false);
-            skippedApps.Remove(app.Name);
-            SaveSettings();
-            RefreshTab();
         }
 
         // ---- Light and dark mode
@@ -245,6 +163,8 @@ namespace GamingToolkit
                     button.ForeColor = role == "main" ? Color.White : Palette.Heading;
                     button.FlatAppearance.BorderColor = Palette.Accent;
                 }
+                var search = c as SearchBox;
+                if (search != null) { search.ApplyColors(); continue; }
                 if (c is ListBox) { c.BackColor = Palette.Field; c.ForeColor = Palette.Text; NativeTheme(c); }
                 var scroller = c as ScrollableControl;
                 if (role == "scroll" && scroller != null) NativeTheme(scroller);
@@ -267,9 +187,13 @@ namespace GamingToolkit
         void ApplyTheme()
         {
             settings.Dark = Palette.Dark = WantsDark();
+            Palette.Background = settings.BackColour; Palette.Bar = settings.BarColour;
+            banner.BackColor = header.BackColor = updateButton.BackColor = Palette.Header;
+            subtitle.ForeColor = updateButton.FlatAppearance.BorderColor = Palette.HeaderText;
             BackColor = Palette.Page; ForeColor = Palette.Text;
             ThemeControls(this);
             PaintMenu();
+            Invalidate(true);
             NativeTheme(this);
         }
 

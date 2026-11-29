@@ -12,8 +12,10 @@ namespace GamingToolkit
     public static class Palette
     {
         public static bool Dark;
-        static Color Pick(int dark, int light) { return Color.FromArgb(255, Color.FromArgb(Dark ? dark : light)); }
-        public static Color Header { get { return Color.FromArgb(42, 24, 74); } }
+        public static string Background = "Purple", Bar = "Blue";
+        static Color Pick(int dark, int light) { return Tint(Color.FromArgb(255, Color.FromArgb(Dark ? dark : light)), Background); }
+        public static Color Header { get { return Tint(Color.FromArgb(42, 24, 74), Background); } }
+        public static Color HeaderText { get { return Tint(Color.FromArgb(214, 200, 240), Background); } }
         public static Color Page { get { return Pick(0x1c1824, 0xffffff); } }
         public static Color Soft { get { return Pick(0x282136, 0xf4f1fa); } }
         public static Color Field { get { return Pick(0x241f2f, 0xffffff); } }
@@ -25,8 +27,53 @@ namespace GamingToolkit
         public static Color Hover { get { return Pick(0xb991ff, 0x8a52dc); } }
         public static Color Track { get { return Pick(0x332b46, 0xebe5f6); } }
         public static Color ProgressTrack { get { return Pick(0x332b46, 0xdcd8e6); } }
-        public static readonly Color ProgressStart = Color.FromArgb(0xB4, 0xE5, 0xFF);
-        public static readonly Color ProgressEnd = Color.FromArgb(0x1E, 0x7B, 0xE8);
+        public static Color ProgressStart { get { return BarShade(Bar, false); } }
+        public static Color ProgressEnd { get { return BarShade(Bar, true); } }
+
+        // The two ends of each progress bar gradient.
+        public static Color BarShade(string name, bool end)
+        {
+            int[] shades = name == "Purple" ? new[] { 0xE2CCFF, 0x8250D2 } : name == "Green" ? new[] { 0xC6F7C9, 0x1FA855 } : name == "Pink" ? new[] { 0xFFD1EA, 0xE0409A }
+                : name == "Orange" ? new[] { 0xFFE2B0, 0xF07C12 } : name == "Red" ? new[] { 0xFFC4C0, 0xDC3030 } : new[] { 0xB4E5FF, 0x1E7BE8 };
+            return Color.FromArgb(255, Color.FromArgb(shades[end ? 1 : 0]));
+        }
+
+        static readonly Dictionary<string, Color> tinted = new Dictionary<string, Color>();
+
+        // Recolours one of the purple shades. The brightness the eye sees is kept the same, so
+        // text stays as easy to read as it is in purple.
+        public static Color Tint(Color purple, string name)
+        {
+            int i = Array.IndexOf(Settings.BackColours, name);
+            if (i <= 0) return purple;
+            string key = name + purple.ToArgb();
+            Color result;
+            if (tinted.TryGetValue(key, out result)) return result;
+            double hue = new[] { 262.0, 215, 180, 140, 350, 230 }[i], strength = new[] { 1.0, 1, .85, .75, .8, .12 }[i];
+            double saturation = purple.GetSaturation() * strength, wanted = Brightness(purple), low = 0, high = 1;
+            for (int n = 0; n < 24; n++)
+            {
+                double middle = (low + high) / 2;
+                if (Brightness(Hsl(hue, saturation, middle)) < wanted) low = middle; else high = middle;
+            }
+            return tinted[key] = Hsl(hue, saturation, (low + high) / 2);
+        }
+
+        // Relative luminance, as used to judge contrast.
+        public static double Brightness(Color c)
+        {
+            Func<int, double> part = v => v <= 10 ? v / 255.0 / 12.92 : Math.Pow((v / 255.0 + 0.055) / 1.055, 2.4);
+            return 0.2126 * part(c.R) + 0.7152 * part(c.G) + 0.0722 * part(c.B);
+        }
+
+        static Color Hsl(double h, double s, double l)
+        {
+            double c = (1 - Math.Abs(2 * l - 1)) * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = l - c / 2;
+            double r = h < 60 || h >= 300 ? c : h < 120 || h >= 240 ? x : 0;
+            double g = h >= 60 && h < 180 ? c : h < 240 ? x : 0;
+            double b = h >= 180 && h < 300 ? c : h >= 120 ? x : 0;
+            return Color.FromArgb((int)Math.Round((r + m) * 255), (int)Math.Round((g + m) * 255), (int)Math.Round((b + m) * 255));
+        }
     }
 
     public static class Draw
@@ -398,6 +445,8 @@ namespace GamingToolkit
         internal TickList Owner;
         bool ticked;
         public string[] Cells; public object Tag;
+        public string Tip;              // shown while the pointer is over the row
+        public long Memory = -1;        // bytes in use, or -1 if not running
         public bool Header;             // a section heading: title, then an optional hint
         public Row(params string[] cells) { Cells = cells; }
         public string Text { get { return Cells[0]; } }
@@ -418,13 +467,62 @@ namespace GamingToolkit
         readonly ScrollThumb bar = new ScrollThumb();
         int first, hover = -1;
 
+        public ToolTip Tips;
+        public int Sortable;                    // how many headings, from the left, can be clicked to sort
+        public int SortColumn = -1;
+        public bool SortAscending;
+        public event Action<int> HeadingClicked;
+        public SearchBox Search { get; private set; }
+        string filter = "", tipShown;
+
+        // Adds a search box at the right of the heading line.
+        public void EnableSearch(string hint)
+        {
+            Search = new SearchBox(hint);
+            Search.Box.TextChanged += (s, e) => Filter = Search.Box.Text;
+            Controls.Add(Search);
+        }
+
+        // Only rows whose name contains this are shown. Hidden rows keep their ticks.
+        public string Filter
+        {
+            get { return filter; }
+            set
+            {
+                filter = (value ?? "").Trim(); first = 0; hover = -1;
+                if (Selected != null && !View.Contains(Selected)) Selected = null;
+                Invalidate(true);
+            }
+        }
+
+        bool Passes(Row row) { return filter.Length == 0 || row.Text.IndexOf(filter, StringComparison.CurrentCultureIgnoreCase) >= 0; }
+
+        // The rows on show. A heading is left out if none of its rows match.
+        public List<Row> View
+        {
+            get
+            {
+                if (filter.Length == 0) return Rows;
+                var view = new List<Row>();
+                Row heading = null;
+                foreach (Row row in Rows)
+                {
+                    if (row.Header) { heading = row; continue; }
+                    if (!Passes(row)) continue;
+                    if (heading != null) { view.Add(heading); heading = null; }
+                    view.Add(row);
+                }
+                return view;
+            }
+        }
+
         public TickList(params string[] headings)
         {
             columns = headings;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             Dock = DockStyle.Fill; TabStop = true;
             Padding = new Padding(6, 6, 4, 6);
-            bar.Total = () => Rows.Count; bar.Shown = () => Shown; bar.First = () => First; bar.ScrollTo = ScrollTo;
+            bar.Total = () => View.Count; bar.Shown = () => Shown; bar.First = () => First; bar.ScrollTo = ScrollTo;
             bar.Dock = DockStyle.None;
             Controls.Add(bar);
         }
@@ -434,13 +532,23 @@ namespace GamingToolkit
         {
             base.OnResize(e);
             bar.SetBounds(Width - Padding.Right - bar.Width, Padding.Top, bar.Width, Math.Max(0, Height - Padding.Vertical));
+            PlaceSearch();
         }
 
         int RowHeight { get { return Draw.Px(34); } }
         int Top0 { get { return Padding.Top + RowHeight; } }
         public int Shown { get { return Math.Max(1, (Height - Top0 - Padding.Bottom) / RowHeight); } }
-        public int First { get { return Math.Max(0, Math.Min(first, Rows.Count - Shown)); } }
-        public void ScrollTo(int row) { first = Math.Max(0, Math.Min(row, Rows.Count - Shown)); Invalidate(true); }
+        // Also done on layout, because automatic scaling can move child controls afterwards.
+        void PlaceSearch()
+        {
+            if (Search == null) return;
+            int w = Math.Min(Draw.Px(220), Width * 32 / 100), h = Draw.Px(28);
+            Search.SetBounds(Width - Padding.Right - bar.Width - Draw.Px(6) - w, Padding.Top + (RowHeight - h) / 2 - 1, w, h);
+        }
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); PlaceSearch(); }
+
+        public int First { get { return Math.Max(0, Math.Min(first, View.Count - Shown)); } }
+        public void ScrollTo(int row) { first = Math.Max(0, Math.Min(row, View.Count - Shown)); Invalidate(true); }
 
         public void Add(Row row) { row.Owner = this; Rows.Add(row); Invalidate(true); }
         public void Clear() { Rows.Clear(); Selected = null; Invalidate(true); }
@@ -451,36 +559,76 @@ namespace GamingToolkit
         public void Select(Row row)
         {
             Selected = row;
-            int i = Rows.IndexOf(row);
-            int top = i > 0 && Rows[i - 1].Header ? i - 1 : i;          // keep its heading in view too
+            List<Row> view = View;
+            int i = view.IndexOf(row);
+            int top = i > 0 && view[i - 1].Header ? i - 1 : i;          // keep its heading in view too
             if (i >= 0 && top < First) ScrollTo(top); else if (i >= First + Shown) ScrollTo(i - Shown + 1);
             Invalidate();
         }
 
-        int RowAt(int y) { if (y < Top0) return -1; int i = First + (y - Top0) / RowHeight; return i < Rows.Count && i < First + Shown ? i : -1; }
+        int RowAt(int y) { if (y < Top0) return -1; int i = First + (y - Top0) / RowHeight; return i < View.Count && i < First + Shown ? i : -1; }
         bool OnBox(int x) { return x < Padding.Left + Draw.Px(34); }
+
+        int[] ColumnWidths()
+        {
+            int width = Width - Padding.Horizontal - bar.Width - Draw.Px(4), box = Draw.Px(34);
+            int[] widths = { (width - box) * 32 / 100, (width - box) * 16 / 100, 0 };
+            widths[2] = width - box - widths[0] - widths[1];
+            return widths;
+        }
+
+        // The sortable heading at this position, or -1.
+        int HeadingAt(int x, int y)
+        {
+            if (y < Padding.Top || y >= Top0) return -1;
+            int[] widths = ColumnWidths();
+            for (int c = 0, left = Padding.Left + Draw.Px(34); c < Sortable; left += widths[c], c++)
+                if (x >= left && x < left + widths[c]) return c;
+            return -1;
+        }
+
+        void ShowTip(string text)
+        {
+            if (Tips == null || text == tipShown) return;
+            tipShown = text;
+            Tips.SetToolTip(this, null);            // starts the delay again for the new text
+            if (text != null) Tips.SetToolTip(this, text);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
             Focus();
+            if (e.Button != MouseButtons.Left) return;
+            int heading = HeadingAt(e.X, e.Y);
+            if (heading >= 0) { if (HeadingClicked != null) HeadingClicked(heading); return; }
             int i = RowAt(e.Y);
-            if (i < 0 || e.Button != MouseButtons.Left || Rows[i].Header) return;
-            Selected = Rows[i];
-            if (OnBox(e.X)) Rows[i].Checked = !Rows[i].Checked;
-            else if (e.Clicks == 2) Rows[i].Checked = !Rows[i].Checked;
+            if (i < 0) return;
+            Row row = View[i];
+            if (row.Header) return;
+            Selected = row;
+            if (OnBox(e.X)) row.Checked = !row.Checked;
+            else if (e.Clicks == 2) row.Checked = !row.Checked;
             Invalidate();
         }
-        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); int i = RowAt(e.Y); if (i >= 0 && Rows[i].Header) i = -1; if (i != hover) { hover = i; Invalidate(); } }
-        protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int i = RowAt(e.Y), heading = HeadingAt(e.X, e.Y);
+            if (i >= 0 && View[i].Header) i = -1;
+            Cursor = heading >= 0 ? Cursors.Hand : Cursors.Default;
+            ShowTip(heading >= 0 ? "Click to sort" : i >= 0 ? View[i].Tip : null);
+            if (i != hover) { hover = i; Invalidate(); }
+        }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; ShowTip(null); Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseWheel(MouseEventArgs e) { bar.Wheel(this, e); }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (Selected == null) Selected = Rows.Skip(First).FirstOrDefault(r => !r.Header); Invalidate(); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); if (Selected == null) Selected = View.Skip(First).FirstOrDefault(r => !r.Header); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
         protected override bool IsInputKey(Keys key) { return key == Keys.Up || key == Keys.Down || key == Keys.Space || base.IsInputKey(key); }
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            List<Row> items = Rows.Where(r => !r.Header).ToList();
+            List<Row> items = View.Where(r => !r.Header).ToList();
             if (items.Count == 0) return;
             int i = Math.Max(0, items.IndexOf(Selected));
             if (e.KeyCode == Keys.Up) Select(items[Math.Max(0, i - 1)]);
@@ -494,15 +642,20 @@ namespace GamingToolkit
             g.Clear(Draw.Behind(this));
             Draw.Box(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Draw.Px(10), Palette.Field, Palette.Line);
             int left = Padding.Left, box = Draw.Px(34), width = Width - Padding.Horizontal - bar.Width - Draw.Px(4);
-            int[] widths = { (width - box) * 32 / 100, (width - box) * 16 / 100, 0 };
-            widths[2] = width - box - widths[0] - widths[1];
+            int[] widths = ColumnWidths();
+            List<Row> view = View;
             using (var bold = new Font(Font, FontStyle.Bold))
                 for (int c = 0, x = left + box; c < columns.Length; x += widths[c], c++)
-                    Draw.Text(g, columns[c], bold, new Rectangle(x, Padding.Top, widths[c], RowHeight), Palette.Heading);
+                {
+                    int room = Search != null ? Math.Min(widths[c], Math.Max(0, Search.Left - x - Draw.Px(6))) : widths[c];
+                    Draw.Text(g, columns[c], bold, new Rectangle(x, Padding.Top, room, RowHeight), Palette.Heading);
+                    if (c < Sortable) SortMark(g, x + TextRenderer.MeasureText(columns[c], bold).Width + Draw.Px(5), Padding.Top + RowHeight / 2, c);
+                }
             using (var pen = new Pen(Palette.Line)) g.DrawLine(pen, left, Top0 - 1, left + width, Top0 - 1);
-            for (int i = First, y = Top0; i < Rows.Count && i < First + Shown; i++, y += RowHeight)
+            if (view.Count == 0 && filter.Length > 0) Draw.Text(g, "No apps match your search.", Font, new Rectangle(left + Draw.Px(8), Top0, width, RowHeight), Palette.Muted);
+            for (int i = First, y = Top0; i < view.Count && i < First + Shown; i++, y += RowHeight)
             {
-                Row row = Rows[i];
+                Row row = view[i];
                 bool selected = row == Selected && Focused;
                 if (row.Header)
                 {
@@ -528,6 +681,128 @@ namespace GamingToolkit
                     Draw.Text(g, row.Cells[c], Font, new Rectangle(x, y, widths[c], RowHeight), Palette.Text);
             }
             bar.Invalidate();
+        }
+
+        // An arrow showing the sort order, or a faint pair of arrows if sorting by another column.
+        void SortMark(Graphics g, int x, int middle, int column)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float w = Draw.Px(9), h = Draw.Px(5), gap = Draw.Px(2);
+            Action<float, bool, Color> arrow = (top, up, colour) =>
+            {
+                using (var brush = new SolidBrush(colour))
+                    g.FillPolygon(brush, up ? new[] { new PointF(x, top + h), new PointF(x + w, top + h), new PointF(x + w / 2, top) }
+                        : new[] { new PointF(x, top), new PointF(x + w, top), new PointF(x + w / 2, top + h) });
+            };
+            if (column == SortColumn) arrow(middle - h / 2, SortAscending, Palette.Heading);
+            else { arrow(middle - h - gap / 2, true, Palette.Muted); arrow(middle + gap / 2, false, Palette.Muted); }
+        }
+    }
+
+    // A rounded search box with a magnifying glass and a hint while it is empty.
+    public class SearchBox : Control
+    {
+        public readonly TextBox Box = new TextBox { BorderStyle = BorderStyle.None };
+        readonly Label hint;
+
+        public SearchBox(string text)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            hint = new Label { Text = text, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.IBeam };
+            Box.AccessibleName = text.TrimEnd('.');
+            hint.Click += (s, e) => Box.Focus();
+            Box.TextChanged += (s, e) => Hint();
+            Box.GotFocus += (s, e) => { Hint(); Invalidate(); };
+            Box.LostFocus += (s, e) => { Hint(); Invalidate(); };
+            // Esc clears the search.
+            Box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter) { if (e.KeyCode == Keys.Escape) Box.Clear(); e.SuppressKeyPress = true; } };
+            Controls.Add(hint); Controls.Add(Box);
+        }
+
+        void Hint() { hint.Visible = Box.TextLength == 0 && !Box.Focused; }
+        public void ApplyColors() { Box.BackColor = hint.BackColor = Palette.Page; Box.ForeColor = Palette.Text; hint.ForeColor = Palette.Muted; Invalidate(true); }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); Arrange(); }
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); Arrange(); }
+        void Arrange()
+        {
+            if (hint == null) return;
+            int left = Draw.Px(28), width = Math.Max(0, Width - left - Draw.Px(10));
+            Box.SetBounds(left, (Height - Box.PreferredHeight) / 2 + 1, width, Box.PreferredHeight);
+            hint.SetBounds(left, Draw.Px(3), width, Math.Max(0, Height - Draw.Px(6)));
+        }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Box.Focus(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Palette.Field);
+            Draw.Box(g, new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Height / 2f, Palette.Page, Box.Focused ? Palette.Hover : Palette.Line);
+            float r = Draw.Px(4), cx = Draw.Px(15), cy = Height / 2f - 1;
+            using (var pen = new Pen(Palette.Heading, 1.5f))
+            {
+                g.DrawEllipse(pen, cx - r, cy - r, r * 2, r * 2);
+                g.DrawLine(pen, cx + r * .7f, cy + r * .7f, cx + r * 1.7f, cy + r * 1.7f);
+            }
+        }
+    }
+
+    // A row of colour circles where exactly one is chosen. Click, or use the arrow keys.
+    public class Swatches : Control
+    {
+        readonly string[] names;
+        readonly Func<string, Color> from, to;
+        int index, hover = -1;
+        public ToolTip Tips;
+        public event Action<int> Picked;        // only raised when the person chooses
+
+        public Swatches(string[] choices, Func<string, Color> first, Func<string, Color> second)
+        {
+            names = choices; from = first; to = second;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            TabStop = true; Cursor = Cursors.Hand; AccessibleRole = AccessibleRole.Grouping;
+            Size = new Size(29 * names.Length, 28);         // scaled with the window on large displays
+        }
+
+        int Step { get { return Draw.Px(29); } }
+        public int Index { get { return index; } set { index = Math.Max(0, Math.Min(value, names.Length - 1)); Invalidate(); } }
+
+        public void Pick(int choice)
+        {
+            if (choice < 0 || choice >= names.Length || choice == index) return;
+            Index = choice;
+            if (Picked != null) Picked(choice);
+        }
+
+        int At(int x) { int i = x / Step; return x >= 0 && i < names.Length ? i : -1; }
+        protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Focus(); if (e.Button == MouseButtons.Left) Pick(At(e.X)); }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int i = At(e.X);
+            if (i == hover) return;
+            hover = i;
+            if (Tips != null) { Tips.SetToolTip(this, null); if (i >= 0) Tips.SetToolTip(this, names[i]); }
+        }
+        protected override void OnMouseLeave(EventArgs e) { hover = -1; if (Tips != null) Tips.SetToolTip(this, null); base.OnMouseLeave(e); }
+        protected override bool IsInputKey(Keys key) { return key == Keys.Left || key == Keys.Right || base.IsInputKey(key); }
+        protected override void OnKeyDown(KeyEventArgs e) { base.OnKeyDown(e); if (e.KeyCode == Keys.Left) Pick(index - 1); else if (e.KeyCode == Keys.Right) Pick(index + 1); }
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Draw.Behind(this));
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int size = Draw.Px(18);
+            for (int i = 0; i < names.Length; i++)
+            {
+                var circle = new Rectangle(i * Step + (Step - size) / 2, (Height - size) / 2, size, size);
+                using (var brush = new LinearGradientBrush(Rectangle.Inflate(circle, 1, 1), from(names[i]), to(names[i]), LinearGradientMode.Horizontal))
+                    g.FillEllipse(brush, circle);
+                if (i != index) continue;
+                using (var pen = new Pen(Focused && ShowFocusCues ? Palette.Hover : Palette.Text, Draw.Px(2))) g.DrawEllipse(pen, Rectangle.Inflate(circle, Draw.Px(3), Draw.Px(3)));
+            }
         }
     }
 

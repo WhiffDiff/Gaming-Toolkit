@@ -18,6 +18,8 @@ namespace GamingToolkit
         Segmented themeChoice, closeChoice, ageChoice;
         CardSwitch updateSwitch;
         PathBox fiveMBox;
+        Swatches backChoice, barChoice;
+        Label backTitle, barTitle;
 
         void BuildSettingsPage()
         {
@@ -36,7 +38,7 @@ namespace GamingToolkit
             fiveMBox = new PathBox { Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 3) };
             var fiveMButtons = ButtonRow();
             AddSmallButton(fiveMButtons, "Browse...", BrowseFiveM);
-            AddSmallButton(fiveMButtons, "Reset to default", () => { settings.FiveMFolder = null; SaveSettings(); RefreshSettings(); });
+            AddSmallButton(fiveMButtons, "Reset to default", () => { settings.FiveMFolder = null; ForgetFiveMSize(); SaveSettings(); RefreshSettings(); });
 
             var dataButtons = ButtonRow();
             AddSmallButton(dataButtons, "Open log folder", OpenLogFolder);
@@ -46,21 +48,52 @@ namespace GamingToolkit
             var left = Column(Card("Theme", themeChoice), updateSwitch, Card("When closing with changes active", closeChoice));
             var right = Column(Card("Delete temp files older than", ageChoice), Card("FiveM folder", fiveMBox, fiveMButtons), Card("Data", dataButtons));
 
-            var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 2, Margin = Padding.Empty };
+            var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            table.Controls.Add(left, 0, 0);
-            table.Controls.Add(right, 1, 0);
+            table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            var colours = ColourCard();
+            table.Controls.Add(colours, 0, 0);
+            table.SetColumnSpan(colours, 2);
+            table.Controls.Add(left, 0, 1);
+            table.Controls.Add(right, 1, 1);
             var about = AboutCard();
-            table.Controls.Add(about, 0, 1);
+            table.Controls.Add(about, 0, 2);
             table.SetColumnSpan(about, 2);
 
             // Scrolls if the window is too short to show everything.
             var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, Tag = "scroll" };
             scroll.Controls.Add(table);
             AddPage("Settings", null, scroll);
+            Hint(themeChoice, "Light or dark, or the same as Windows.");
+            Hint(closeChoice, "What happens to your power plan, services and Game Mode when you close the toolkit.");
+            Hint(ageChoice, "Newer temporary files are left alone.");
+        }
+
+        Control ColourCard()
+        {
+            backChoice = new Swatches(Settings.BackColours, n => Swatch(n), n => Swatch(n)) { AccessibleName = "Background colour", Tips = tips, Anchor = AnchorStyles.Left, Margin = Padding.Empty };
+            barChoice = new Swatches(Settings.BarColours, n => Palette.BarShade(n, false), n => Palette.BarShade(n, true)) { AccessibleName = "Progress bar colour", Tips = tips, Anchor = AnchorStyles.Left, Margin = Padding.Empty };
+            backChoice.Picked += i => { settings.BackColour = Settings.BackColours[i]; SaveSettings(); ApplyTheme(); RefreshSettings(); };
+            barChoice.Picked += i => { settings.BarColour = Settings.BarColours[i]; SaveSettings(); ApplyTheme(); RefreshSettings(); };
+            backTitle = CardTitle("Background"); barTitle = CardTitle("Progress bar");
+            foreach (Label title in new[] { backTitle, barTitle }) { title.AutoSize = false; title.Dock = DockStyle.Fill; title.Height = 28; title.TextAlign = ContentAlignment.MiddleLeft; title.Margin = Padding.Empty; }
+
+            var card = new CardPanel { ColumnCount = 4, Margin = new Padding(3, 0, 5, 6), Padding = new Padding(9, 3, 9, 3) };
+            card.ColumnStyles.Clear();
+            for (int i = 0; i < 2; i++) { card.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); card.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); }
+            card.Controls.Add(backTitle, 0, 0); card.Controls.Add(backChoice, 1, 0);
+            card.Controls.Add(barTitle, 2, 0); card.Controls.Add(barChoice, 3, 0);
+            return card;
+        }
+
+        // A clearer version of each background colour than the dark shades used on screen.
+        static Color Swatch(string name)
+        {
+            int rgb = new[] { 0x5B2DA8, 0x2E62B8, 0x229A94, 0x2F9650, 0xB03648, 0x6E6E7A }[Math.Max(0, Array.IndexOf(Settings.BackColours, name))];
+            return Color.FromArgb(255, Color.FromArgb(rgb));
         }
 
         static TableLayoutPanel Column(params Control[] items)
@@ -87,7 +120,7 @@ namespace GamingToolkit
 
         static FlowLayoutPanel ButtonRow() { return new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(3, 0, 0, 0), Font = new Font("Segoe UI", 9.5f) }; }
 
-        static void AddSmallButton(FlowLayoutPanel panel, string text, Action click)
+        void AddSmallButton(FlowLayoutPanel panel, string text, Action click)
         {
             AddButton(panel, text, click);
             var button = (Button)panel.Controls[panel.Controls.Count - 1];
@@ -129,6 +162,10 @@ namespace GamingToolkit
             closeChoice.Index = Array.IndexOf(CloseActions, settings.CloseAction);
             ageChoice.Index = Array.IndexOf(Ages, settings.TempHours);
             fiveMBox.Text = settings.FiveMFolder ?? DefaultFiveM;
+            backChoice.Index = Array.IndexOf(Settings.BackColours, settings.BackColour);
+            barChoice.Index = Array.IndexOf(Settings.BarColours, settings.BarColour);
+            backTitle.Text = "Background: " + settings.BackColour;
+            barTitle.Text = "Progress bar: " + settings.BarColour;
             loading = before;
         }
 
@@ -138,6 +175,7 @@ namespace GamingToolkit
             string folder = Cleaner.ResolveFiveM(chosen);
             if (folder == null) return "That does not look like a FiveM folder. Choose the folder called FiveM.app.";
             settings.FiveMFolder = folder;
+            ForgetFiveMSize();
             SaveSettings();
             RefreshSettings();
             return null;
@@ -148,9 +186,9 @@ namespace GamingToolkit
             using (var dialog = new FolderBrowserDialog { Description = "Choose your FiveM.app folder", ShowNewFolderButton = false })
             {
                 if (settings.FiveMFolder != null && Directory.Exists(settings.FiveMFolder)) dialog.SelectedPath = settings.FiveMFolder;
-                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (WhileAsking(() => dialog.ShowDialog(this)) != DialogResult.OK) return;
                 string problem = SetFiveMFolder(dialog.SelectedPath);
-                if (problem != null) MessageBox.Show(this, problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (problem != null) Tell(problem);
             }
         }
 
@@ -181,6 +219,8 @@ namespace GamingToolkit
             highPerfBox.Checked = settings.HighPerf; gameModeBox.Checked = settings.GameMode;
             foreach (Row row in serviceList.Rows.Concat(cleanList.Rows).Concat(appList.Rows)) row.Checked = false;
             loading = before;
+            ForgetFiveMSize();
+            appList.Search.Box.Clear();
             SaveSettings();
             ApplyTheme();
             RefreshTab();

@@ -11,6 +11,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Threading;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -121,6 +122,34 @@ namespace GamingToolkit
                 if (s.Status != ServiceControllerStatus.StartPending) s.Start();
                 s.WaitForStatus(ServiceControllerStatus.Running, Wait);
             }
+        }
+
+        [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int kind, out IntPtr buffer, out int bytes);
+        [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);
+
+        private static string SessionText(int kind)
+        {
+            IntPtr buffer; int bytes;
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, -1, kind, out buffer, out bytes)) return null;    // -1 = this session
+            try { return Marshal.PtrToStringUni(buffer); }
+            finally { WTSFreeMemory(buffer); }
+        }
+
+        // The name of the account signed in to this desktop, if the app is running as a different
+        // one. Null if they are the same, or if this cannot be worked out.
+        public static string OtherAccount()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return null;
+            try
+            {
+                string user = SessionText(5), domain = SessionText(7);          // user name, domain name
+                if (string.IsNullOrEmpty(user)) return null;
+                var account = string.IsNullOrEmpty(domain) ? new NTAccount(user) : new NTAccount(domain, user);
+                var signedIn = (SecurityIdentifier)account.Translate(typeof(SecurityIdentifier));
+                using (var running = WindowsIdentity.GetCurrent()) return running.User.Equals(signedIn) ? null : user;
+            }
+            catch { return null; }
         }
 
         // True when Windows is set to show apps in dark mode.

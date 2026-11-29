@@ -145,9 +145,47 @@ static class Tests
             pi(3, "notepad", true, @"C:\Windows\notepad.exe", "Notepad"), pi(4, "tray", false, @"C:\Tools\tray.exe", "Tray Tool"),
             pi(5, "svc", false, @"C:\Windows\System32\svc.exe", "Svc"), pi(6, "msedgewebview2", false, @"C:\Program Files\w.exe", "WebView"),
             pi(7, "unknown", false, null, null), pi(8, "Discord", false, @"C:\d\Discord.exe", "Discord"), pi(9, "me", false, @"C:\me.exe", "Me") };
-        var found = OpenApps.Find(list, new[] { "Discord" }, new[] { "Discord" }, win, 9);
+        var found = OpenApps.Find(list, p => p.Name == "Discord", new[] { "Discord" }, win, 9);
         Check("window apps found", string.Join(",", found.Where(a => !a.Background).Select(a => a.Name)) == "Google Chrome");
         Check("background apps found safely", string.Join(",", found.Where(a => a.Background).Select(a => a.Name)) == "Tray Tool");
+
+        // ---- Programs with the same file name
+        var twins = new List<ProcInfo> {
+            pi(1, "launcher", true, @"C:\Games\Alpha\launcher.exe", "Launcher"), pi(2, "launcher", true, @"C:\Games\Beta\launcher.exe", "Launcher"),
+            pi(3, "chat", false, @"C:\Users\a\Chat\app-1.0.5\chat.exe", "Chat") };
+        var both = OpenApps.Find(twins, p => false, new string[0], win, 0);
+        Check("same file name listed separately", both.Count == 3 && both.Count(a => a.Process == "launcher") == 2 && both.Select(a => a.Name).Distinct().Count() == 3);
+        Check("each matches only its own folder", InstallPlace.Matches(twins[0], "launcher", @"C:\Games\Alpha") && !InstallPlace.Matches(twins[1], "launcher", @"C:\Games\Alpha"));
+        Check("recognised after an update", InstallPlace.Matches(twins[2], "chat", @"C:\Users\a\Chat\app-1.0.4"));
+        Check("Store and hashed folders ignore versions", InstallPlace.Key(@"C:\W\Music_1.2.3.0_x64__abc") == InstallPlace.Key(@"C:\W\Music_1.3.0.1_x64__abc") && InstallPlace.Key(@"C:\R\version-0a1b2c3d4e5f") == InstallPlace.Key(@"C:\R\version-ffff0000aaaa"));
+        Func<CustomApp, List<ProcInfo>, bool, bool> learn = (entry, running, exists) => { var doubt = new List<string>(); InstallPlace.Learn(new[] { entry }, running, win, d => exists, doubt); return doubt.Count == 0; };
+        var old = new CustomApp { Name = "Chat", Process = "chat" };
+        Check("1.0.2 entry learns its folder", learn(old, twins, true) && old.Folder == @"C:\Users\a\Chat\app-1.0.5" && old.Description == "Chat");
+        var vague = new CustomApp { Name = "Something", Process = "launcher" };
+        Check("two possible programs: neither chosen", !learn(vague, twins, true) && vague.Folder == null);
+        var shifted = new CustomApp { Name = "Chat", Process = "chat", Folder = @"D:\Old\Chat", Description = "Chat" };
+        learn(shifted, twins, true); bool stayed = shifted.Folder == @"D:\Old\Chat";
+        learn(shifted, twins, false);
+        Check("followed only once the old folder has gone", stayed && shifted.Folder == @"C:\Users\a\Chat\app-1.0.5");
+        var other = new CustomApp { Name = "Other", Process = "chat", Folder = @"D:\Other", Description = "Other tool" };
+        learn(other, twins, false);
+        Check("different program not adopted", other.Folder == @"D:\Other");
+
+        // ---- Colours
+        Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));
+        Func<Color, Color, double> contrast = (a, b) => { double x = Palette.Brightness(a), y = Palette.Brightness(b); return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05); };
+        bool readable = true;
+        foreach (bool dark in new[] { false, true })
+        {
+            Palette.Dark = dark;
+            foreach (string colour in Settings.BackColours)
+            {
+                Palette.Background = colour;
+                readable &= contrast(Palette.Text, Palette.Page) > 7 && contrast(Palette.Heading, Palette.Soft) > 4.5 && contrast(Color.White, Palette.Accent) > 4.4 && contrast(Color.White, Palette.Header) > 7;
+            }
+        }
+        Palette.Background = "Purple"; Palette.Dark = false;
+        Check("every colour stays readable", readable);
 
         // ---- Settings
         string file = Path.Combine(dir, "settings.json");
@@ -162,6 +200,12 @@ static class Tests
         Check("unexpected values replaced", s.Theme == "Light" && s.CloseAction == "Ask" && s.TempHours == 24 && s.FiveMFolder == null && !s.CheckUpdates);
         var apps = s.Apps; apps.Add("a"); s.Services.Add("b"); s.TempHours = 168; s.Reset();
         Check("reset clears and keeps the same lists", ReferenceEquals(apps, s.Apps) && apps.Count == 0 && s.Services.Count == 0 && s.TempHours == 24 && s.Theme == "Windows" && s.CheckUpdates);
+        File.WriteAllText(file, "{\"AppSort\":\"x\",\"BackColour\":\"Pink\",\"BarColour\":null}");
+        var odd = Settings.Load(file);
+        Check("new choices checked", odd.AppSort == "Memory" && !odd.AppSortAscending && odd.BackColour == "Purple" && odd.BarColour == "Blue" && odd.BackgroundApps.Count == 0);
+        odd.BackColour = "Teal"; odd.AppSort = "Name"; odd.BackgroundApps.Add("a"); odd.Save(file); var kept2 = Settings.Load(file);
+        Check("colour and sorting remembered", kept2.BackColour == "Teal" && kept2.AppSort == "Name" && kept2.BackgroundApps.Single() == "a");
+        kept2.Reset(); Check("reset restores colour and sorting", kept2.BackColour == "Purple" && kept2.AppSort == "Memory" && kept2.BackgroundApps.Count == 0);
         s.Save(file); Check("settings round trip", Settings.Load(file).Theme == "Windows");
         File.WriteAllText(file, "junk{");
         Check("damaged settings use defaults", Settings.Load(file).Apps.Count == 0 && Settings.Load(file).CheckUpdates && File.Exists(file + ".bad"));
