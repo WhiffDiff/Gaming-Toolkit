@@ -48,7 +48,7 @@ namespace GamingToolkit
             var left = Column(Card("Theme", themeChoice), updateSwitch, Card("When closing with changes active", closeChoice));
             var right = Column(Card("Delete temp files older than", ageChoice), Card("FiveM folder", fiveMBox, fiveMButtons), Card("Data", dataButtons));
 
-            var table = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
+            var table = new TableLayoutPanel { ColumnCount = 2, RowCount = 3, Margin = Padding.Empty };
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             table.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -64,9 +64,8 @@ namespace GamingToolkit
             table.SetColumnSpan(about, 2);
 
             // Scrolls if the window is too short to show everything.
-            var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty, Tag = "scroll" };
-            scroll.Controls.Add(table);
-            AddPage("Settings", null, scroll);
+            table.Dock = DockStyle.None;
+            AddPage("Settings", null, new ScrollArea(table) { Tag = "page" });
             Hint(themeChoice, "Light or dark, or the same as Windows.");
             Hint(closeChoice, "What happens to your power plan, services and Game Mode when you close the toolkit.");
             Hint(ageChoice, "Newer temporary files are left alone.");
@@ -220,6 +219,7 @@ namespace GamingToolkit
             foreach (Row row in serviceList.Rows.Concat(cleanList.Rows).Concat(appList.Rows)) row.Checked = false;
             loading = before;
             ForgetFiveMSize();
+            ForgetStorage();
             appList.Search.Box.Clear();
             SaveSettings();
             ApplyTheme();

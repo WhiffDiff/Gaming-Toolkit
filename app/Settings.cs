@@ -27,13 +27,28 @@ namespace GamingToolkit
             return cut < 0 ? null : path.Substring(0, cut);
         }
 
-        // The folder with version numbers removed, so an app is still recognised after it updates.
+        // The folder with the version numbers that self-updating apps use removed: "app-1.2.3",
+        // "version-0a1b2c3d", four-part numbers and Store package folders. Other numbers are kept,
+        // so two copies installed side by side (such as 3.11 and 3.12) stay separate.
         public static string Key(string folder)
         {
+            return Reduce(folder, part => Regex.Replace(Regex.Replace(Regex.Replace(Regex.Replace(part,
+                "^(version-)[0-9a-f]{8,}$", "$1*", RegexOptions.IgnoreCase),
+                @"^(app-)\d+(\.\d+)+$", "$1*", RegexOptions.IgnoreCase),
+                @"^\d+(\.\d+){3}$", "*"),
+                @"_\d+(\.\d+){3}_(?=(x64|x86|arm|arm64|neutral)_)", "_*_", RegexOptions.IgnoreCase));
+        }
+
+        // Every version number removed. Only used to follow an app whose old folder has gone.
+        public static string LooseKey(string folder)
+        {
+            return Reduce(Key(folder), part => Regex.Replace(part, @"\d+(\.\d+)+", "*"));
+        }
+
+        static string Reduce(string folder, Func<string, string> change)
+        {
             if (string.IsNullOrEmpty(folder)) return null;
-            var parts = folder.Replace('/', '\\').TrimEnd('\\').Split('\\').Select(part =>
-                Regex.Replace(Regex.Replace(part, "^(version-)[0-9a-f]{8,}$", "$1*", RegexOptions.IgnoreCase), @"\d+(\.\d+)+", "*"));
-            return string.Join("\\", parts).ToLowerInvariant();
+            return string.Join("\\", folder.Replace('/', '\\').TrimEnd('\\').Split('\\').Select(change)).ToLowerInvariant();
         }
 
         // A short name for the folder, to tell two programs apart in the list.
@@ -71,8 +86,14 @@ namespace GamingToolkit
                         if (same == null) { unsure.Add(app.Name); continue; }
                     }
                     // Moved by an update: only followed if the old folder has gone and there is one clear match.
-                    else if (!string.IsNullOrEmpty(app.Description) && described.Count == 1 && !folderExists(app.Folder)) same = described[0];
-                    else continue;
+                    else
+                    {
+                        if (folderExists(app.Folder)) continue;
+                        var renumbered = places.Where(g => LooseKey(g.Key) == LooseKey(app.Folder)).ToList();
+                        if (renumbered.Count == 1) same = renumbered[0];
+                        else if (!string.IsNullOrEmpty(app.Description) && described.Count == 1) same = described[0];
+                        else continue;
+                    }
                 }
                 ProcInfo first = same.First();
                 string folder = Folder(first.Path), description = (first.Description ?? "").Trim();
@@ -142,6 +163,7 @@ namespace GamingToolkit
         public bool AppSortAscending { get; set; }
         public string BackColour { get; set; }
         public string BarColour { get; set; }
+        public List<string> GameFolders { get; set; }       // added by hand for the storage view
 
         public static readonly string[] BackColours = { "Purple", "Blue", "Teal", "Green", "Red", "Grey" };
         public static readonly string[] BarColours = { "Blue", "Purple", "Green", "Pink", "Orange", "Red" };
@@ -150,7 +172,7 @@ namespace GamingToolkit
         {
             HighPerf = true; GameMode = true; CheckUpdates = true; CloseAction = "Ask"; TempHours = 24;
             BackgroundApps = new List<string>(); AppSort = "Memory"; BackColour = "Purple"; BarColour = "Blue";
-            Apps = new List<string>(); Services = new List<string>(); Cleanup = new List<string>(); Custom = new List<CustomApp>();
+            Apps = new List<string>(); GameFolders = new List<string>(); Services = new List<string>(); Cleanup = new List<string>(); Custom = new List<CustomApp>();
         }
 
         // Replaces anything missing or unexpected. Version 1.0.1 only saved Dark, so a dark
@@ -164,6 +186,7 @@ namespace GamingToolkit
             if (AppSort != "Memory" && AppSort != "Name") { AppSort = "Memory"; AppSortAscending = false; }
             if (!BackColours.Contains(BackColour)) BackColour = "Purple";
             if (!BarColours.Contains(BarColour)) BarColour = "Blue";
+            GameFolders = (GameFolders ?? new List<string>()).Where(f => !string.IsNullOrWhiteSpace(f) && f.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathRooted(f)).ToList();
             return this;
         }
 
@@ -175,7 +198,7 @@ namespace GamingToolkit
             HighPerf = fresh.HighPerf; GameMode = fresh.GameMode; CheckUpdates = fresh.CheckUpdates;
             CloseAction = fresh.CloseAction; TempHours = fresh.TempHours; FiveMFolder = null;
             Theme = "Windows"; Maximised = false; WindowX = WindowY = WindowWidth = WindowHeight = 0;
-            Apps.Clear(); Services.Clear(); Cleanup.Clear(); Custom.Clear(); BackgroundApps.Clear();
+            Apps.Clear(); Services.Clear(); Cleanup.Clear(); Custom.Clear(); BackgroundApps.Clear(); GameFolders.Clear();
             AppSort = fresh.AppSort; AppSortAscending = false; BackColour = fresh.BackColour; BarColour = fresh.BarColour;
         }
 

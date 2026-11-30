@@ -171,6 +171,42 @@ static class Tests
         learn(other, twins, false);
         Check("different program not adopted", other.Folder == @"D:\Other");
 
+        // ---- Version-numbered folders
+        Check("side by side copies stay separate", InstallPlace.Key(@"C:\P\Python\3.11") != InstallPlace.Key(@"C:\P\Python\3.12") && InstallPlace.Key(@"C:\J\jdk-17.0.2\bin") != InstallPlace.Key(@"C:\J\jdk-21.0.1\bin"));
+        Check("self-updating folders still match", InstallPlace.Key(@"C:\U\Chat\app-1.0.4") == InstallPlace.Key(@"C:\U\Chat\app-1.0.5") && InstallPlace.Key(@"C:\U\Web\1.2.3.4") == InstallPlace.Key(@"C:\U\Web\1.2.4.0"));
+        var jdkNow = new List<ProcInfo> { pi(1, "java", false, @"C:\J\jdk-21.0.1\bin\java.exe", "Java") };
+        var jdk = new CustomApp { Name = "Java", Process = "java", Folder = @"C:\J\jdk-17.0.2\bin" };
+        learn(jdk, jdkNow, true); bool unmoved = jdk.Folder.Contains("17");
+        learn(jdk, jdkNow, false);
+        Check("renumbered folder followed once the old one has gone", unmoved && jdk.Folder == @"C:\J\jdk-21.0.1\bin");
+
+        // ---- Performance check
+        Func<int, int, CheckLevel> rate = (now, most) => PerformanceChecks.Screen(new ScreenInfo { Current = now, Highest = most }, "Screen").State;
+        Check("refresh rate judged", rate(165, 165) == CheckLevel.Good && rate(59, 60) == CheckLevel.Good && rate(60, 144) == CheckLevel.Warn && rate(1, 60) == CheckLevel.Unknown && rate(60, 0) == CheckLevel.Unknown);
+        Check("no screens reported", PerformanceChecks.Screens(new List<ScreenInfo>()).Single().State == CheckLevel.Unknown);
+        Func<int, int, CheckLevel> ram = (speed, type) => PerformanceChecks.Memory(new[] { new MemoryStick { Speed = speed, Type = type } }).State;
+        Check("DDR4 speeds judged", ram(2133, 26) == CheckLevel.Warn && ram(2666, 26) == CheckLevel.Warn && ram(3200, 26) == CheckLevel.Good);
+        Check("DDR5 speeds judged", ram(4800, 34) == CheckLevel.Warn && ram(6000, 34) == CheckLevel.Good);
+        Check("unknown memory not judged", ram(0, 26) == CheckLevel.Unknown && ram(3200, 0) == CheckLevel.Unknown && ram(6400, 35) == CheckLevel.Unknown && PerformanceChecks.Memory(new MemoryStick[0]).State == CheckLevel.Unknown);
+        Check("slowest module counts", PerformanceChecks.Memory(new[] { new MemoryStick { Speed = 3600, Type = 26 }, new MemoryStick { Speed = 2133, Type = 26 } }).State == CheckLevel.Warn);
+
+        // ---- Storage
+        Check("file types recognised", StorageScan.KindOf("a.JPG") == StoreKind.Photos && StorageScan.KindOf("a.b.mp4") == StoreKind.Videos && StorageScan.KindOf("a.docx") == StoreKind.Documents && StorageScan.KindOf("a.dll") == StoreKind.Other && StorageScan.KindOf("noextension") == StoreKind.Other);
+        string disk = Path.Combine(dir, "disk");
+        Action<string, int> put = (name, size) => { string p = Path.Combine(disk, name); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, new byte[size]); };
+        put("pics/a.jpg", 10); put("films/b.mkv", 20); put("work/c.pdf", 30); put("apps/tool.exe", 40); put("apps/help.pdf", 1); put("apps/steam/common/game.pak", 50); put("apps/steam/common/intro.mp4", 2); put("win/wall.jpg", 70); put("misc/x.bin", 5);
+        System.Diagnostics.Process.Start("ln", "-s \"" + Path.Combine(disk, "films") + "\" \"" + Path.Combine(disk, "shortcut") + "\"").WaitForExit();
+        var figures = new DriveFigures { Name = "disk", Total = 1000, Free = 700 };
+        Func<Func<bool>, bool> sweep = cancel => StorageScan.Scan(figures, disk, new[] { Path.Combine(disk, "apps/steam/common") }, new[] { Path.Combine(disk, "apps") },
+            new[] { Path.Combine(disk, "win") }, StorageScan.List, p => { }, cancel);
+        Check("cancelled scan gives nothing", !sweep(() => true) && figures.Bytes == null);
+        Check("storage sorted into sections", sweep(() => false) && string.Join(",", figures.Bytes) == "52,41,20,10,30,147");
+        Check("sections add up to used space", figures.Bytes.Sum() == figures.Used);
+        Check("over-counted sections scaled down", StorageScan.Settle(new long[] { 150, 50, 0, 0, 0, 9 }, 100).SequenceEqual(new long[] { 75, 25, 0, 0, 0, 0 }));
+        var libraries = StorageScan.SteamLibraries("\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Steam\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"228980\"\t\t\"123456\"\n\t\t}\n\t}\n\t\"1\"\t\t\"D:\\\\Games\\\\Lib\"\n}").ToList();
+        Check("Steam libraries read", libraries.SequenceEqual(new[] { @"C:\Steam", @"D:\Games\Lib" }));
+        Check("Epic manifest read", StorageScan.EpicFolder("{\"InstallLocation\":\"D:\\\\Epic\\\\Game\"}") == @"D:\Epic\Game" && StorageScan.EpicFolder("junk{") == null && StorageScan.EpicFolder("{}") == null);
+
         // ---- Colours
         Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));
         Func<Color, Color, double> contrast = (a, b) => { double x = Palette.Brightness(a), y = Palette.Brightness(b); return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05); };

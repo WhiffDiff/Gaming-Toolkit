@@ -122,6 +122,7 @@ namespace GamingToolkit
     {
         bool over;
         public int Radius = 9;
+        public bool OnHeader;               // keeps the header colour while it cannot be pressed
         public RoundButton() { FlatStyle = FlatStyle.Flat; Cursor = Cursors.Hand; SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true); }
         protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
@@ -131,6 +132,11 @@ namespace GamingToolkit
             Color fill = BackColor, text = ForeColor, line = FlatAppearance.BorderColor;
             if (over && Enabled) fill = ControlPaint.Light(fill, Palette.Dark ? 0.15f : 0.08f);
             if (!Enabled) { fill = Palette.Track; text = Palette.Muted; line = Palette.Line; }
+            if (!Enabled && OnHeader)
+            {
+                fill = BackColor;
+                text = line = Color.FromArgb((BackColor.R + Palette.HeaderText.R) / 2, (BackColor.G + Palette.HeaderText.G) / 2, (BackColor.B + Palette.HeaderText.B) / 2);
+            }
             var area = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             Draw.Box(e.Graphics, area, Draw.Px(Radius), fill, line);
             Draw.Text(e.Graphics, Text, Font, ClientRectangle, text, TextFormatFlags.HorizontalCenter);

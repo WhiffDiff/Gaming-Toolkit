@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Gaming Optimisation Toolkit")]
 [assembly: AssemblyProduct("Gaming Optimisation Toolkit")]
-[assembly: AssemblyVersion("1.0.3.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace GamingToolkit
 {
@@ -41,7 +41,7 @@ namespace GamingToolkit
         Label subtitle;
         RoundButton updateButton;
         readonly Panel host = new Panel { Dock = DockStyle.Fill };
-        readonly FlowLayoutPanel menu = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Margin = Padding.Empty, Padding = new Padding(8) };
+        readonly FlowLayoutPanel menu = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(8) };
         readonly List<Panel> pages = new List<Panel>();
         readonly List<NavButton> menuButtons = new List<NavButton>();
         string currentPage;
@@ -80,7 +80,7 @@ namespace GamingToolkit
             subtitle = new Label { Text = "Get your PC ready to play, then put everything back afterwards.  \u00b7  v" + Updates.Current, AutoSize = true };
             header.Controls.Add(subtitle);
 
-            updateButton = new RoundButton { Text = "Check for updates", Radius = 18, AutoSize = true, MinimumSize = new Size(140, 36), ForeColor = Color.White, BackColor = Palette.Header, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 16, 0) };
+            updateButton = new RoundButton { OnHeader = true, Text = "Check for updates", Radius = 18, AutoSize = true, MinimumSize = new Size(140, 36), ForeColor = Color.White, BackColor = Palette.Header, Anchor = AnchorStyles.Right, Margin = new Padding(0, 0, 16, 0) };
             updateButton.Click += (s, e) => { try { CheckForUpdates(); } catch (Exception ex) { ShowError(ex); } };
             banner = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Palette.Header, ForeColor = Color.White, Margin = Padding.Empty, Tag = "header" };
             banner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -123,7 +123,10 @@ namespace GamingToolkit
             layout.Controls.Add(banner, 0, 0);
             layout.SetColumnSpan(banner, 2);
             menu.Tag = "soft"; host.Tag = "page";
-            layout.Controls.Add(menu, 0, 1);
+            var menuArea = new ScrollArea(menu) { Tag = "soft" };
+            // The buttons narrow a little if the scrollbar is needed.
+            menuArea.WidthChanged += width => { foreach (NavButton b in menuButtons) b.Width = width - menu.Padding.Horizontal; };
+            layout.Controls.Add(menuArea, 0, 1);
             layout.Controls.Add(host, 1, 1);
             layout.Controls.Add(bottom, 0, 2);
             layout.SetColumnSpan(bottom, 2);
@@ -273,10 +276,7 @@ namespace GamingToolkit
             AddButton(c, "Select all", () => { foreach (Row i in cleanList.Rows) i.Checked = true; });
             AddButton(c, "Select none", () => { foreach (Row i in cleanList.Rows) i.Checked = false; });
 
-            diagText = new LogView();
-            var d = AddPage("My PC", "Information about your PC. Nothing is changed.", diagText);
-            AddButton(d, "Check my PC", () => { diagText.Clear(); Start("Reading PC details", () => WindowsSystem.Diagnostics(sys, t => Append(diagText, t), Progress)); });
-            AddButton(d, "Copy", () => { if (diagText.Box.TextLength > 0) Clipboard.SetText(diagText.Box.Text); });
+            BuildMyPcPage();
 
             netText = new LogView();
             var n = AddPage("Network", "Start with Test connection to check for lag at home or beyond. None of these boost FPS.", netText);
@@ -316,14 +316,14 @@ namespace GamingToolkit
         {
             if (busy) return;
             failures = 0;
-            busy = true; host.Enabled = menu.Enabled = false; status.Text = title + "..."; bar.Busy();
+            busy = true; host.Enabled = menu.Enabled = updateButton.Enabled = false; status.Text = title + "..."; bar.Busy();
             var thread = new Thread(() =>
             {
                 Exception error = null;
                 try { work(); } catch (Exception e) { error = e; }
                 BeginInvoke((Action)(() =>
                 {
-                    busy = false; host.Enabled = menu.Enabled = true;
+                    busy = false; host.Enabled = menu.Enabled = updateButton.Enabled = true;
                     bar.Finish(error == null && failures == 0);
                     status.Text = title + (error != null ? ": failed" : failures > 0 ? ": finished with problems, see the messages below" : ": finished");
                     if (error != null) { try { kit.Log("Error: " + error.Message); } catch { } ShowError(error); }
@@ -373,6 +373,7 @@ namespace GamingToolkit
                     case "Close apps": RefreshApps(); break;
                     case "Services": RefreshServices(); break;
                     case "Undo changes": RefreshRestore(); break;
+                    case "My PC": if (pcView == PcView.Storage) ShowDrives(); break;
                 }
             }
             catch (Exception e) { Say(e.Message); }
@@ -491,7 +492,7 @@ namespace GamingToolkit
             if (files.Count == 0 && !bin) return;
             Start("Cleaning", () =>
             {
-                if (missing != null) Failed();
+                if (missing != null && settings.FiveMFolder != null) Failed();      // otherwise they may simply not have FiveM
                 foreach (int index in files)
                 {
                     CleanTarget t = targets[index];
@@ -542,6 +543,7 @@ namespace GamingToolkit
 
         void CheckForUpdates()
         {
+            if (busy) return;               // a waiting offer is kept
             UpdateResult result = null;
             waitingUpdate = null;
             Start("Checking for updates", () => result = updateCheck(), () =>

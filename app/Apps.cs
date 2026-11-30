@@ -205,6 +205,8 @@ namespace GamingToolkit
             Settings.Tick(settings.Apps, app.Name, row.Checked);
             SaveSettings();
             UpdateTicked();
+            // The two programs can now be listed separately. Done afterwards, as the list is still busy with this row.
+            if (app.Unsure && !row.Checked && IsHandleCreated) BeginInvoke((Action)RefreshTab);
         }
 
         // ---- Closing
@@ -243,7 +245,7 @@ namespace GamingToolkit
             var jobs = new List<CloseJob>();
             for (int i = 0; i < apps.Count; i++)
             {
-                if (progress != null) progress(i, apps.Count * 2);
+                if (progress != null) progress(i * 50 / apps.Count, 100);
                 AppEntry app = apps[i];
                 Safely(app, () =>
                 {
@@ -269,6 +271,7 @@ namespace GamingToolkit
                 });
             }
             if (jobs.Count == 0) return;
+            if (progress != null) progress(50, 100);
             for (int t = 0; t < 20 && jobs.Any(j => j.Asked && Running(j.App).Count > 0); t++) Thread.Sleep(250);
 
             var left = jobs.Where(j => Running(j.App).Count > 0).ToList();
@@ -284,10 +287,12 @@ namespace GamingToolkit
                     foreach (CloseJob job in left) { Failed(); kit.Log(job.App.Name + " left running."); Say(job.App.Name + " left running."); jobs.Remove(job); }
             }
             if (jobs.Count == 0) return;
+            if (progress != null) progress(70, 100);
             Thread.Sleep(3000);             // some launchers start themselves again after a moment
-            foreach (CloseJob job in jobs)
+            for (int k = 0; k < jobs.Count; k++)
             {
-                CloseJob j = job;
+                if (progress != null) progress(75 + k * 25 / jobs.Count, 100);
+                CloseJob j = jobs[k];
                 Safely(j.App, () =>
                 {
                     var remaining = Running(j.App);
@@ -382,10 +387,12 @@ namespace GamingToolkit
             using (var dialog = new Form { Text = "Add an app", FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, AutoScaleMode = AutoScaleMode.Dpi })
             {
                 var panel = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(12) };
-                var list = new ListBox { Width = 320, Height = 240, BorderStyle = BorderStyle.FixedSingle };
+                var list = new PickList { Width = 360, Height = 240, Font = Font };
                 list.Items.AddRange(Choices(processSource()));
-                var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
-                AddButton(row, "Add selected", () => { if (list.SelectedItem != null) { chosen = (Choice)list.SelectedItem; dialog.DialogResult = DialogResult.OK; } });
+                var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                Action accept = () => { if (list.SelectedItem != null) { chosen = (Choice)list.SelectedItem; dialog.DialogResult = DialogResult.OK; } };
+                list.Accepted += accept;
+                AddButton(row, "Add selected", accept);
                 AddButton(row, "Browse...", () =>
                 {
                     using (var open = new OpenFileDialog { Filter = "Programs (*.exe)|*.exe", Title = "Choose a program" })
@@ -396,7 +403,7 @@ namespace GamingToolkit
                         dialog.DialogResult = DialogResult.OK;
                     }
                 });
-                var cancel = new RoundButton { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(90, 36), Tag = "secondary" };
+                var cancel = new RoundButton { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true, MinimumSize = new Size(100, 38), Tag = "secondary" };
                 row.Controls.Add(cancel); dialog.CancelButton = cancel;
                 panel.Controls.Add(new Label { AutoSize = true, Text = "Pick a running program, or browse for its .exe file.\nOnly add programs you know are safe to close." });
                 panel.Controls.Add(list); panel.Controls.Add(row);

@@ -129,19 +129,17 @@ namespace GamingToolkit
 
         // ---- Light and dark mode
 
-        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
         static bool OnWindows { get { return Environment.OSVersion.Platform == PlatformID.Win32NT; } }
 
-        // Darkens Windows' own scrollbars and title bar where the version of Windows supports it.
-        void NativeTheme(Control c)
+        // Darkens the title bar where the version of Windows supports it.
+        void NativeTheme(Form c)
         {
             if (!OnWindows || !c.IsHandleCreated) return;
             try
             {
-                if (c is Form) { int on = Palette.Dark ? 1 : 0; DwmSetWindowAttribute(c.Handle, 20, ref on, 4); }
-                else SetWindowTheme(c.Handle, Palette.Dark ? "DarkMode_Explorer" : "Explorer", null);
+                int on = Palette.Dark ? 1 : 0; DwmSetWindowAttribute(c.Handle, 20, ref on, 4);
             }
             catch { }
         }
@@ -165,9 +163,6 @@ namespace GamingToolkit
                 }
                 var search = c as SearchBox;
                 if (search != null) { search.ApplyColors(); continue; }
-                if (c is ListBox) { c.BackColor = Palette.Field; c.ForeColor = Palette.Text; NativeTheme(c); }
-                var scroller = c as ScrollableControl;
-                if (role == "scroll" && scroller != null) NativeTheme(scroller);
                 var log = c as LogView;
                 if (log != null) log.ApplyColors();
                 else ThemeControls(c);
