@@ -10,31 +10,69 @@ An all-in-one Windows app to get your PC ready to play, then put your settings b
 2. Run `GamingToolkit.exe`
 3. Approve the administrator prompt
 
+**Updating?** Close the toolkit and replace your old files with the new ones. Your settings are kept.
+
 ## ✨ Features
 
-- **Game ready:** apply your saved choices in one click
-- **Power:** High performance, Balanced and Game Mode
-- **Close apps:** close background apps and add your own
-- **Services:** temporarily stop optional Windows services
-- **Clean up:** temp files, shader, thumbnail and FiveM caches, and Recycle Bin
-- **My PC:** hardware, disk space and memory use
-- **Network:** connection test, DNS flush and troubleshooting tools
-- **Undo changes:** restore power plan, services and Game Mode
-- Light and dark mode, remembered selections and an update check
+| Page | What it does |
+|---|---|
+| ⚡ **Game ready** | Applies your chosen apps, services, power plan and Game Mode in one go, with the option to skip any app or service |
+| 🔌 **Power** | Switch between High performance and Balanced, and turn on Game Mode |
+| ❎ **Close apps** | Choose apps to close, including background apps. Search, sort by name or memory, and add your own |
+| ⚙️ **Services** | Temporarily stop optional Windows services |
+| 🧹 **Clean up** | Clear temporary files, shader, thumbnail and FiveM caches, and the Recycle Bin |
+| 🖥️ **My PC** | PC details, performance check and storage view |
+| 🌐 **Network** | Test your connection, flush DNS, show your configuration or reset Winsock |
+| ↩️ **Undo changes** | Restore your power plan, services and Game Mode |
+| 🎨 **Settings** | Light or dark theme, background and progress bar colours, FiveM folder and more |
+
+### 📈 Performance check
+
+- Shows whether a screen is running below its highest listed refresh rate
+- Shows your memory speed and flags common default DDR4 and DDR5 speeds
+- Only reports what it finds and changes nothing
+
+### 💾 Storage view
+
+- Shows how much space Games, Apps, Videos, Photos and Documents use on each drive
+- Scans only when you ask, and can be cancelled
+- Lets you add game folders that it misses
+- Figures are estimates. Nothing is changed or deleted
+
+## 🛡️ What it won't do
+
+It doesn't:
+
+- Disable Windows Defender or Windows Update
+- Apply random registry "FPS tweaks"
+- Change CPU core parking or GPU scheduling
+- Clear standby memory
+- Stop NVIDIA or AMD services
+
+## 🔒 Online activity and your data
+
+- Checks GitHub for updates when it opens (you can turn this off in Settings) or when you ask
+- Downloads an update only if you agree, then checks the file before saving it
+- Contacts your router and public test addresses when you run a connection test
+- Keeps its settings, log and restore backups in `%LOCALAPPDATA%\GamingToolkit`
 
 ## ⚠️ Before you use it
 
 - For Windows 10 and 11
 - This is an early version, so use it at your own risk
 - It won't magically boost FPS
-- Deleted files, closed apps and network resets can't be undone
+- Closed apps, deleted files and network resets can't be undone from the toolkit
 - The app is unsigned, so Windows SmartScreen may warn you
 - Updates are not installed automatically
 
 ## 🛠️ Source code
 
-The source is in the `app` folder. The included `build.sh` builds the app on Linux using Mono, Python and Pillow.
+The source is in the `app` folder. The included `build.sh` builds the app on Linux using Mono, Python and Pillow. Run `tests/test.sh` to run the tests.
 
 ## 🐛 Found a bug?
 
 Open an [issue](https://github.com/WhiffDiff/Gaming-Toolkit/issues) with a screenshot.
+
+---
+
+Made by **WhiffDiff**
