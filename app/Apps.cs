@@ -1,5 +1,6 @@
 // The Close apps page: listing, adding and closing programs.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -17,6 +18,26 @@ namespace GamingToolkit
         public bool Unsure;                     // two programs could be meant, so neither is touched
         public AppEntry(string name, string note, params string[] processes) { Name = name; Note = note; Processes = processes; }
         public bool Includes(ProcInfo p) { return !Unsure && Processes.Any(n => InstallPlace.Matches(p, n, Folder)); }
+    }
+
+    // Program descriptions already read. Safe to use from any thread.
+    public class DescriptionCache
+    {
+        readonly Func<string, string> read;
+        readonly Func<string, DateTime> changed;
+        readonly ConcurrentDictionary<string, Tuple<DateTime, string>> known = new ConcurrentDictionary<string, Tuple<DateTime, string>>(StringComparer.OrdinalIgnoreCase);
+
+        public DescriptionCache(Func<string, string> read, Func<string, DateTime> changed) { this.read = read; this.changed = changed; }
+
+        public string Get(string path)
+        {
+            DateTime stamp;
+            try { stamp = changed(path); }
+            catch (Exception) { return read(path); }        // cannot tell whether it changed, so nothing is kept
+            Tuple<DateTime, string> entry;
+            if (!known.TryGetValue(path, out entry) || entry.Item1 != stamp) known[path] = entry = Tuple.Create(stamp, read(path));
+            return entry.Item2;
+        }
     }
 
     public partial class MainForm
@@ -157,10 +178,12 @@ namespace GamingToolkit
                 : count + ", using about " + Cleaner.Size(running.Sum(r => r.Memory)) + (off > 0 ? " (" + off + " not running)" : "");
         }
 
+        // Kept between refreshes. A description is read again only if the program file changes.
+        static readonly DescriptionCache descriptions = new DescriptionCache(Describing, File.GetLastWriteTimeUtc);
+
         // Every program running for this user, read once per refresh.
         static List<ProcInfo> Snapshot()
         {
-            var descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             int session = Process.GetCurrentProcess().SessionId;
             var result = new List<ProcInfo>();
             foreach (Process p in Process.GetProcesses())
@@ -170,16 +193,7 @@ namespace GamingToolkit
                     if (p.SessionId != session) continue;
                     var info = new ProcInfo { Id = p.Id, Name = p.ProcessName, Memory = p.WorkingSet64, HasWindow = p.MainWindowHandle != IntPtr.Zero };
                     info.Path = WindowsSystem.ProcessPath(p);
-                    if (info.Path != null)
-                    {
-                        string description;
-                        if (!descriptions.TryGetValue(info.Path, out description))
-                        {
-                            description = Describing(info.Path);
-                            descriptions[info.Path] = description;
-                        }
-                        info.Description = description;
-                    }
+                    if (info.Path != null) info.Description = descriptions.Get(info.Path);
                     result.Add(info);
                 }
                 catch { }       // the process ended or cannot be read

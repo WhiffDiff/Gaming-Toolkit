@@ -85,6 +85,15 @@ namespace GamingToolkit
             }
         }
 
+        public bool GameBarValueIsUnusual(string name)
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(GameBar))
+            {
+                object v = key == null ? null : key.GetValue(name);
+                return v != null && !(v is int);
+            }
+        }
+
         public void SetGameBarValue(string name, int value)
         {
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(GameBar)) key.SetValue(name, value, RegistryValueKind.DWord);
@@ -98,7 +107,22 @@ namespace GamingToolkit
         public string ServiceStatus(string name)
         {
             try { using (var s = new ServiceController(name)) return s.Status.ToString(); }
-            catch (InvalidOperationException) { return null; }
+            catch (InvalidOperationException) { return ServiceExists(name) ? Toolkit.Unreadable : null; }
+            catch (System.ComponentModel.Win32Exception) { return Toolkit.Unreadable; }
+        }
+
+        // False only if the list of services could be read and this one is not in it.
+        private static bool ServiceExists(string name)
+        {
+            try
+            {
+                ServiceController[] all = ServiceController.GetServices();
+                bool found = all.Any(s => string.Equals(s.ServiceName, name, StringComparison.OrdinalIgnoreCase));
+                foreach (ServiceController s in all) s.Dispose();
+                return found;
+            }
+            catch (InvalidOperationException) { return true; }
+            catch (System.ComponentModel.Win32Exception) { return true; }
         }
 
         public List<string> RunningDependents(string name)

@@ -264,7 +264,11 @@ namespace GamingToolkit
             "searchhost|searchapp|searchindexer|textinputhost|applicationframehost|systemsettings|audiodg|spoolsv|wmiprvse|wudfhost|" +
             "msmpeng|nissrv|mpdefendercoreservice|securityhealthservice|securityhealthsystray|smartscreen|trustedinstaller|tiworker|" +
             "nvcontainer|nvdisplay.container|atiesrxx|atieclxx|amdrsserv|radeonsoftware|gamingtoolkit|msedgewebview2|" +
+            "oneapp.igcc.winservice|intelcphdcpsvc|intelcphecisvc|presentmonservice|" +
             "vgtray|vgc|easyanticheat|easyanticheat_eos|beservice|faceitservice|avastui|avgui|avp|avpui|egui|ekrn|mbam|mbamtray|bdagent").Split('|'), StringComparer.OrdinalIgnoreCase);
+
+        // NVIDIA's programs, and Intel's graphics drivers and control panels.
+        private static readonly string[] GraphicsNames = { "NVIDIA", "igfx", "igcc", "IntelGraphics" };
 
         // Whether a program file belongs to Windows or its built-in security.
         public static bool IsSystemPath(string path, string windowsFolder)
@@ -285,7 +289,7 @@ namespace GamingToolkit
         {
             if (string.IsNullOrWhiteSpace(process)) return true;
             string name = process.Trim();
-            return Blocked.Contains(name) || name.StartsWith("NVIDIA", StringComparison.OrdinalIgnoreCase);
+            return Blocked.Contains(name) || GraphicsNames.Any(start => name.StartsWith(start, StringComparison.OrdinalIgnoreCase));
         }
     }
 }

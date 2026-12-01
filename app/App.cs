@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Gaming Optimisation Toolkit")]
 [assembly: AssemblyProduct("Gaming Optimisation Toolkit")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
 
 namespace GamingToolkit
 {
@@ -373,7 +373,7 @@ namespace GamingToolkit
                     case "Close apps": RefreshApps(); break;
                     case "Services": RefreshServices(); break;
                     case "Undo changes": RefreshRestore(); break;
-                    case "My PC": if (pcView == PcView.Storage) ShowDrives(); break;
+                    case "My PC": if (pcView == PcView.Storage) ShowDrives(); else if (pcView == PcView.Largest) ShowLargest(); break;
                 }
             }
             catch (Exception e) { Say(e.Message); }

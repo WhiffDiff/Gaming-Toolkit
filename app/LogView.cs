@@ -46,10 +46,24 @@ namespace GamingToolkit
             Controls.Add(Box);
             Controls.Add(bar);
             Box.MouseWheel += bar.Wheel;
-            // Keeps the handle in step with typing keys, text selection, new messages and resizing.
+            // New text and resizing are reported as they happen. Keys and text selection are not,
+            // so the position is watched only while the box is being used (never while minimised).
             watch.Tick += (s, e) => Sync();
-            watch.Start();
+            Box.GotFocus += (s, e) => watch.Start();
+            Box.LostFocus += (s, e) => { watch.Stop(); Sync(); };
+            Box.TextChanged += (s, e) => Sync();
+            Box.SizeChanged += (s, e) => Sync();
+            Box.MouseWheel += (s, e) => Sync();
         }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            lastTotal = -1;
+            Sync();
+        }
+
+        public bool Watching { get { return watch.Enabled; } }
 
         protected override void Dispose(bool disposing) { if (disposing) watch.Dispose(); base.Dispose(disposing); }
 

@@ -13,12 +13,20 @@ namespace GamingToolkit
 {
     public enum StoreKind { Games, Apps, Videos, Photos, Documents, Other }
 
+    // One game or app found by a scan. Folder is where most of it is.
+    public class StoreItem { public string Name, Folder; public long Size; }
+
     // One drive. Bytes is indexed by StoreKind and is only meaningful after a scan.
     public class DriveFigures
     {
         public string Name; public long Total, Free;
         public long[] Bytes;
+        public List<StoreItem> Games, Apps;     // largest first
+        public long ScannedUsed;                // the used space when it was scanned
+        public bool Outdated;                   // the folders counted as games have changed since
         public long Used { get { return Math.Max(0, Total - Free); } }
+        // Small changes happen all the time, so only more than 1 GB counts.
+        public bool Changed { get { return Bytes != null && (Outdated || Math.Abs(Used - ScannedUsed) > 1L << 30); } }
     }
 
     // One item in a folder. Size is the space it takes on this PC.
@@ -54,41 +62,83 @@ namespace GamingToolkit
             return tidy.TrimEnd(Path.DirectorySeparatorChar).ToLowerInvariant();
         }
 
+        // A folder waiting to be read, and the game or app its files belong to.
+        class Place
+        {
+            public string Path; public StoreKind Kind;
+            public StoreItem Item;
+            public bool Several;        // each folder inside is a separate game or app
+        }
+
         // Adds up the drive. Files in a game folder count as games, then files in an app folder as
         // apps, then by file type. Folders in "skip" and whatever cannot be read are left in
-        // "Windows and other", which is the rest of the used space. Returns false if cancelled.
+        // "Windows and other", which is the rest of the used space. "libraries" are the game folders
+        // that hold many games; every other game folder is one game. Returns false if cancelled.
         public static bool Scan(DriveFigures drive, string root, IEnumerable<string> games, IEnumerable<string> apps, IEnumerable<string> skip,
-            Func<string, IEnumerable<FolderItem>> list, Action<int> progress, Func<bool> cancelled)
+            Func<string, IEnumerable<FolderItem>> list, Action<int> progress, Func<bool> cancelled, IEnumerable<string> libraries = null)
         {
             var gameSet = new HashSet<string>(games.Select(Tidy));
             var appSet = new HashSet<string>(apps.Select(Tidy));
             var skipSet = new HashSet<string>(skip.Select(Tidy));
+            var librarySet = new HashSet<string>((libraries ?? new string[0]).Select(Tidy));
             var totals = new long[6];
+            var parts = new List<KeyValuePair<StoreKind, StoreItem>>();
+            Func<StoreKind, string, string, StoreItem> begin = (kind, name, folder) =>
+            {
+                var item = new StoreItem { Name = name, Folder = folder };
+                parts.Add(new KeyValuePair<StoreKind, StoreItem>(kind, item));
+                return item;
+            };
+            // What a folder counts as, given the folder it is in.
+            Func<Place, string, string, Place> enter = (parent, path, name) =>
+            {
+                string tidy = Tidy(path);
+                var place = new Place { Path = path, Kind = parent.Kind, Item = parent.Item };
+                bool gameRoot = gameSet.Contains(tidy), appRoot = appSet.Contains(tidy);
+                if (gameRoot)
+                {
+                    place.Kind = StoreKind.Games; place.Several = librarySet.Contains(tidy);
+                    place.Item = place.Several ? null : begin(StoreKind.Games, RootName(path), path);
+                }
+                else if (parent.Kind != StoreKind.Games && appRoot) { place.Kind = StoreKind.Apps; place.Several = true; place.Item = null; }
+                else if (parent.Several) place.Item = begin(parent.Kind, name, path);
+                return place;
+            };
+
             long seen = 0;
             var clock = Stopwatch.StartNew();
-            var waiting = new Stack<KeyValuePair<string, StoreKind>>();
-            waiting.Push(new KeyValuePair<string, StoreKind>(root, gameSet.Contains(Tidy(root)) ? StoreKind.Games : StoreKind.Other));
+            var waiting = new Stack<Place>();
+            waiting.Push(enter(new Place { Kind = StoreKind.Other }, root, RootName(root)));
             while (waiting.Count > 0)
             {
                 if (cancelled()) return false;
                 var folder = waiting.Pop();
                 try
                 {
-                    foreach (FolderItem item in list(folder.Key))
+                    IEnumerable<FolderItem> items = list(folder.Path);
+                    // A folder added by hand with a program directly inside is one game, not many.
+                    if (folder.Several && folder.Kind == StoreKind.Games && !IsLibrary(folder.Path))
+                    {
+                        var all = items.ToList();
+                        if (all.Any(IsProgram)) { folder.Several = false; folder.Item = begin(StoreKind.Games, RootName(folder.Path), folder.Path); }
+                        items = all;
+                    }
+                    StoreItem loose = null;
+                    foreach (FolderItem item in items)
                     {
                         if (item.IsLink) continue;          // a shortcut to somewhere else, which would be counted twice
                         if (item.IsFolder)
                         {
-                            string path = Path.Combine(folder.Key, item.Name), tidy = Tidy(path);
-                            if (skipSet.Contains(tidy)) continue;
-                            StoreKind kind = folder.Value == StoreKind.Games || gameSet.Contains(tidy) ? StoreKind.Games
-                                : folder.Value == StoreKind.Apps || appSet.Contains(tidy) ? StoreKind.Apps : StoreKind.Other;
-                            waiting.Push(new KeyValuePair<string, StoreKind>(path, kind));
+                            string path = Join(folder.Path, item.Name);
+                            if (!skipSet.Contains(Tidy(path))) waiting.Push(enter(folder, path, item.Name));
                         }
                         else
                         {
-                            totals[(int)(folder.Value != StoreKind.Other ? folder.Value : KindOf(item.Name))] += item.Size;
+                            totals[(int)(folder.Kind != StoreKind.Other ? folder.Kind : KindOf(item.Name))] += item.Size;
                             seen += item.Size;
+                            if (folder.Kind == StoreKind.Other) continue;
+                            StoreItem owner = folder.Item ?? loose ?? (loose = begin(folder.Kind, "Other files in " + RootName(folder.Path), folder.Path));
+                            owner.Size += item.Size;
                         }
                     }
                 }
@@ -102,8 +152,87 @@ namespace GamingToolkit
                     progress((int)Math.Min(99, drive.Used > 0 ? seen * 100.0 / drive.Used : 0));
                 }
             }
+            double scale = Scale(totals, drive.Used);
+            drive.Games = Ranked(parts, StoreKind.Games, scale);
+            drive.Apps = Ranked(parts, StoreKind.Apps, scale);
             drive.Bytes = Settle(totals, drive.Used);
             return !cancelled();
+        }
+
+        // Not Path.Combine, which refuses some names that can exist on a drive.
+        static string Join(string folder, string name) { return folder.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar + name; }
+
+        static bool IsProgram(FolderItem item)
+        {
+            string name = item.Name.ToLowerInvariant();
+            return !item.IsFolder && name.EndsWith(".exe") && !name.Contains("setup") && !name.StartsWith("install");
+        }
+
+        // Puts parts with the same name together, such as one app's files in two places.
+        static List<StoreItem> Ranked(IEnumerable<KeyValuePair<StoreKind, StoreItem>> parts, StoreKind kind, double scale)
+        {
+            return parts.Where(p => p.Key == kind && p.Value.Size > 0).Select(p => p.Value)
+                .GroupBy(i => i.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(g =>
+                {
+                    StoreItem most = g.OrderByDescending(i => i.Size).First();
+                    return new StoreItem { Name = most.Name, Folder = most.Folder, Size = (long)(g.Sum(i => i.Size) * scale) };
+                })
+                .OrderByDescending(i => i.Size).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        static string[] Steps(string folder) { return Tidy(folder).Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries); }
+
+        // A launcher's folder that holds one folder for each game.
+        public static bool IsLibrary(string folder)
+        {
+            string[] steps = Steps(folder);
+            if (steps.Length == 0) return false;
+            string last = steps[steps.Length - 1];
+            return new[] { "xboxgames", "riot games", "ea games", "origin games", "rockstar games" }.Contains(last)
+                || (last == "common" && steps.Length > 1 && steps[steps.Length - 2] == "steamapps");
+        }
+
+        // Folders that are always one game, however they were added.
+        static bool IsOneGame(string folder)
+        {
+            string[] steps = Steps(folder);
+            return steps.Length > 0 && new[] { "fivem", "fivem.app", "server-cache", ".minecraft", "roblox" }.Contains(steps[steps.Length - 1]);
+        }
+
+        // Which game folders hold many games: launcher libraries, and folders added by hand
+        // unless they are already known to be a single game.
+        public static List<string> Libraries(IEnumerable<string> detected, IEnumerable<string> added)
+        {
+            var found = detected.ToList();
+            var single = new HashSet<string>(found.Where(f => !IsLibrary(f)).Select(Tidy));
+            return found.Where(IsLibrary).Concat(added.Where(a => !single.Contains(Tidy(a)) && !IsOneGame(a))).ToList();
+        }
+
+        // The name shown for a game folder.
+        static string RootName(string folder)
+        {
+            string whole = folder.TrimEnd('\\', '/');
+            string last = whole.Substring(whole.LastIndexOfAny(new[] { '\\', '/' }) + 1);
+            string[] steps = Steps(folder);
+            bool steam = steps.Length > 1 && steps[steps.Length - 2] == "steamapps";
+            switch (last.ToLowerInvariant())
+            {
+                case "fivem": case "fivem.app": return "FiveM";
+                case "server-cache": return "FiveM server cache";
+                case ".minecraft": return "Minecraft";
+                case "roblox": return "Roblox";
+                case "workshop": return steam ? "Steam Workshop" : last;
+                case "downloading": return steam ? "Steam downloads" : last;
+                default: return last.Length > 0 ? last : folder;
+            }
+        }
+
+        // How much the sorted files must be shrunk to fit in the used space, if at all.
+        static double Scale(long[] totals, long used)
+        {
+            long known = totals.Sum() - totals[(int)StoreKind.Other];
+            return known > used && known > 0 ? (double)used / known : 1;
         }
 
         // Makes the parts add up to the used space. Shared and compressed files can be counted
@@ -112,9 +241,9 @@ namespace GamingToolkit
         {
             var result = (long[])totals.Clone();
             int other = (int)StoreKind.Other;
-            long known = result.Sum() - result[other];
-            if (known > used && known > 0)
-                for (int i = 0; i < result.Length; i++) result[i] = (long)(result[i] * ((double)used / known));
+            double scale = Scale(totals, used);
+            if (scale < 1)
+                for (int i = 0; i < result.Length; i++) result[i] = (long)(result[i] * scale);
             result[other] = 0;
             result[other] = Math.Max(0, used - result.Sum());
             return result;
@@ -218,12 +347,28 @@ namespace GamingToolkit
 
         static string Env(Environment.SpecialFolder folder) { return Environment.GetFolderPath(folder); }
 
+        // A recorded path without stray spaces or quotes, or null if it cannot name a folder.
+        public static string Clean(string folder)
+        {
+            if (folder == null) return null;
+            string clean = folder.Trim().Trim('"').Trim();
+            return clean.Length == 0 || clean.IndexOfAny(Path.GetInvalidPathChars()) >= 0 ? null : clean;
+        }
+
         // A detected game folder is ignored if it is a whole drive or a shared system folder.
         public static bool UsableGameFolder(string folder, IEnumerable<string> shared)
         {
-            string tidy = Tidy(folder);
-            if (tidy.Length == 0 || tidy.EndsWith(":") || !Path.IsPathRooted(folder)) return false;
+            string clean = Clean(folder);
+            if (clean == null) return false;
+            string tidy = Tidy(clean);
+            if (tidy.Length == 0 || tidy.EndsWith(":") || !Path.IsPathRooted(clean)) return false;
             return !shared.Select(Tidy).Contains(tidy);
+        }
+
+        // Whether a folder is on the drive with this name.
+        public static bool IsOn(string folder, string drive)
+        {
+            return (Tidy(folder) + Path.DirectorySeparatorChar).StartsWith(Tidy(drive) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
         }
 
         // Game folders from the launchers' own records and their usual locations. Some games can be missed.
@@ -240,9 +385,12 @@ namespace GamingToolkit
                     Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath", null) as string };
                 foreach (string install in installs.Where(i => !string.IsNullOrEmpty(i)).Select(i => i.Replace('/', '\\')))
                 {
-                    steam(install);
-                    string vdf = Path.Combine(install, @"steamapps\libraryfolders.vdf");
-                    if (File.Exists(vdf)) foreach (string library in SteamLibraries(File.ReadAllText(vdf))) steam(library);
+                    attempt(() => steam(install));
+                    attempt(() =>
+                    {
+                        string vdf = Path.Combine(install, @"steamapps\libraryfolders.vdf");
+                        if (File.Exists(vdf)) foreach (string library in SteamLibraries(File.ReadAllText(vdf))) attempt(() => steam(library));
+                    });
                 }
             });
             attempt(() =>
@@ -278,7 +426,7 @@ namespace GamingToolkit
             });
 
             var shared = new[] { Env(Environment.SpecialFolder.Windows), Env(Environment.SpecialFolder.ProgramFiles), Env(Environment.SpecialFolder.ProgramFilesX86), Env(Environment.SpecialFolder.UserProfile) };
-            return found.Where(f => f != null && UsableGameFolder(f, shared)).ToList();
+            return found.Select(Clean).Where(f => f != null && UsableGameFolder(f, shared)).ToList();
         }
 
         // Program Files on every drive, and each person's app data apart from temporary files.
@@ -288,7 +436,7 @@ namespace GamingToolkit
             foreach (string drive in drives)
                 foreach (string name in new[] { "Program Files", "Program Files (x86)" }) found.Add(Path.Combine(drive, name));
             foreach (string profile in Profiles())
-                foreach (string name in new[] { "Local", "LocalLow", "Roaming" }) found.Add(Path.Combine(profile, "AppData", name));
+                foreach (string name in new[] { "Local", @"Local\Programs", "LocalLow", "Roaming" }) found.Add(Path.Combine(profile, "AppData", name));
             return found;
         }
 

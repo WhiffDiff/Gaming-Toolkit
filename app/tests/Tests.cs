@@ -18,10 +18,13 @@ class Fake : ISystem
     public Dictionary<string, string[]> needs = new Dictionary<string, string[]> { { "SysMain", new[] { "A" } } };
     public Plan GetActivePlan() { return new Plan { Guid = plan, Name = "Custom" }; }
     public bool SetPlan(string g) { if (failPlan) return false; plan = g; return true; }
+    public HashSet<string> unusual = new HashSet<string>();
+    public bool GameBarValueIsUnusual(string n) { return unusual.Contains(n); }
     public int? GetGameBarValue(string n) { return reg.ContainsKey(n) ? (int?)reg[n] : null; }
     public void SetGameBarValue(string n, int v) { reg[n] = v; }
     public void DeleteGameBarValue(string n) { reg.Remove(n); }
-    public string ServiceStatus(string n) { return svc.ContainsKey(n) ? svc[n] : null; }
+    public HashSet<string> unreadable = new HashSet<string>();
+    public string ServiceStatus(string n) { return unreadable.Contains(n) ? Toolkit.Unreadable : svc.ContainsKey(n) ? svc[n] : null; }
     public List<string> RunningDependents(string n) { return needs.ContainsKey(n) ? needs[n].Where(d => svc[d] == "Running").ToList() : new List<string>(); }
     public void StopService(string n) { if (failStop) throw new Exception("denied"); Stop(n, new HashSet<string>()); }
     void Stop(string n, HashSet<string> seen) { if (!seen.Add(n)) return; if (needs.ContainsKey(n)) foreach (string d in needs[n]) Stop(d, seen); svc[n] = "Stopped"; }
@@ -73,6 +76,10 @@ static class Tests
         Check("game mode saved once", f.reg["AllowAutoGameMode"] == 1 && k.LoadState().Registry.Count == 2);
         k.RestoreRegistry();
         Check("game mode restored", f.reg["AutoGameModeEnabled"] == 0 && !f.reg.ContainsKey("AllowAutoGameMode") && !k.LoadState().Pending);
+        problems = 0; f.unusual.Add("AutoGameModeEnabled"); k.EnableGameMode();
+        Check("unexpected Game Mode value left alone", f.reg["AutoGameModeEnabled"] == 0 && f.reg["AllowAutoGameMode"] == 1 && problems == 1 && k.LoadState().Registry.Count == 1);
+        k.RestoreRegistry(); f.unusual.Clear(); problems = 0;
+        Check("only the changed value restored", f.reg["AutoGameModeEnabled"] == 0 && !f.reg.ContainsKey("AllowAutoGameMode") && !k.LoadState().Pending);
 
         // ---- Services
         k.StopService("SysMain"); k.StopService("SysMain");
@@ -85,6 +92,9 @@ static class Tests
         k.RestoreServices(); Check("whole chain restored", new[] { "SysMain", "A", "B", "C" }.All(n => f.svc[n] == "Running"));
         problems = 0; f.failStop = true; k.StopService("SysMain"); f.failStop = false;
         Check("refused stop leaves no backup and is reported", !k.LoadState().Pending && problems == 1);
+        problems = 0; f.unreadable.Add("WSearch"); k.StopService("WSearch"); f.unreadable.Clear();
+        Check("service that cannot be checked is left alone", f.svc["WSearch"] == "Running" && !k.LoadState().Pending && problems == 1);
+        problems = 0;
 
         // ---- Backup file
         File.WriteAllText(k.StateFile, "junk{");
@@ -137,6 +147,16 @@ static class Tests
         Check("Windows location refused whatever the name", !ProcessRules.MayClose("Discord", @"c:\windows\System32\Discord.exe", win));
         Check("security, anti-cheat and graphics refused", !ProcessRules.MayClose("thing", @"C:\Program Files\Windows Defender\thing.exe", win) && new[] { "vgtray", "EasyAntiCheat", "nvcontainer", "explorer", "MsMpEng" }.All(n => !ProcessRules.MayClose(n, @"C:\x\a.exe", win)));
         Check("unknown location refused", !ProcessRules.MayClose("Discord", null, win));
+        Check("Intel graphics processes refused", new[] { "igfxEM", "IGCC", "IGCCTray", "IntelGraphicsSoftware", "IntelGraphicsSoftware.Service", "OneApp.IGCC.WinService", "IntelCpHDCPSvc", "IntelCpHeciSvc", "PresentMonService" }.All(n => !ProcessRules.MayClose(n, @"C:\Program Files\Intel\a.exe", win)));
+
+        // ---- Program descriptions are remembered
+        int reads = 0; var stamp = new DateTime(2026, 1, 1);
+        var cache = new DescriptionCache(p => "read " + ++reads, p => stamp);
+        Check("description read once", cache.Get("a.exe") == "read 1" && cache.Get("A.EXE") == "read 1" && reads == 1);
+        stamp = stamp.AddDays(1);
+        Check("read again after the file changes", cache.Get("a.exe") == "read 2");
+        var blind = new DescriptionCache(p => "read " + ++reads, p => { throw new IOException(); });
+        Check("not remembered if the file cannot be checked", blind.Get("b") == "read 3" && blind.Get("b") == "read 4");
 
         // ---- Open and background apps
         Func<int, string, bool, string, string, ProcInfo> pi = (id, n, window, path, description) => new ProcInfo { Id = id, Name = n, HasWindow = window, Path = path, Description = description };
@@ -206,6 +226,53 @@ static class Tests
         var libraries = StorageScan.SteamLibraries("\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Steam\"\n\t\t\"apps\"\n\t\t{\n\t\t\t\"228980\"\t\t\"123456\"\n\t\t}\n\t}\n\t\"1\"\t\t\"D:\\\\Games\\\\Lib\"\n}").ToList();
         Check("Steam libraries read", libraries.SequenceEqual(new[] { @"C:\Steam", @"D:\Games\Lib" }));
         Check("Epic manifest read", StorageScan.EpicFolder("{\"InstallLocation\":\"D:\\\\Epic\\\\Game\"}") == @"D:\Epic\Game" && StorageScan.EpicFolder("junk{") == null && StorageScan.EpicFolder("{}") == null);
+
+        // ---- Space since a scan
+        var old1 = new DriveFigures { Total = 100L << 30, Free = 40L << 30, ScannedUsed = 60L << 30, Bytes = new long[] { 20L << 30, 10L << 30, 0, 0, 0, 30L << 30 } };
+        Check("fresh scan not marked", !old1.Changed && !new DriveFigures { Total = 5 }.Changed);
+        old1.Free -= 1L << 29; bool small = old1.Changed; old1.Free -= 1L << 30;
+        Check("scan marked after more than 1 GB", !small && old1.Changed);
+        old1.Free = 40L << 30; old1.Outdated = true;
+        Check("scan marked after folders change", old1.Changed);
+
+        // ---- Largest games and apps
+        string big = Path.Combine(dir, "big");
+        Action<string, int> add = (name, size) => { string p = Path.Combine(big, name); Directory.CreateDirectory(Path.GetDirectoryName(p)); File.WriteAllBytes(p, new byte[size]); };
+        add("steamapps/common/Alpha/a.pak", 500); add("steamapps/common/Alpha/data/b.pak", 100); add("steamapps/common/Beta/b.exe", 300); add("steamapps/common/note.txt", 5);
+        add("steamapps/workshop/mods/m", 40); add("Epic/Gamma/g.bin", 200); add("Mine/Delta/d.bin", 70); add("Mine/Epsilon/e.bin", 60); add("Solo/solo.exe", 80); add("Solo/bin/x.dll", 20);
+        add("Pile/setup.exe", 1); add("Pile/Zeta/z", 9); add("Chosen/data/server-cache/f", 33);
+        add("Program Files/Tool/t.dll", 90); add("Program Files/read.me", 2); add("AppData/Local/Tool/more", 30); add("AppData/Local/Programs/Editor/e", 50);
+        add("AppData/Local/Chat/c", 25); add("Program Files/EA Games/Racer/r", 150); add("photo.jpg", 15);
+        Func<string, string> at = p => Path.Combine(big, p);
+        var detected = new List<string> { at("steamapps/common"), at("steamapps/workshop"), at("Epic/Gamma"), at("Program Files/EA Games"), at("Chosen") };
+        var byHand = new List<string> { at("Mine"), at("Solo"), at("Pile"), at("Epic/Gamma") };
+        var found2 = new DriveFigures { Name = big, Total = 100000, Free = 1000 };
+        var where = new[] { at("Program Files"), at("AppData/Local"), at("AppData/Local/Programs") };
+        StorageScan.Scan(found2, big, detected.Concat(byHand), where, new string[0], StorageScan.List, p => { }, () => false, StorageScan.Libraries(detected, byHand));
+        Func<List<StoreItem>, string> told = items => string.Join(",", items.Select(i => i.Name + "=" + i.Size));
+        Check("games listed largest first", told(found2.Games) == "Alpha=600,Beta=300,Gamma=200,Racer=150,Solo=100,Delta=70,Epsilon=60,Steam Workshop=40,Chosen=33,Zeta=9,Other files in common=5,Other files in Pile=1");
+        Check("apps listed with parts put together", told(found2.Apps) == "Tool=120,Editor=50,Chat=25,Other files in Program Files=2");
+        Check("folder is where most of it is", found2.Apps[0].Folder.EndsWith("Program Files" + Path.DirectorySeparatorChar + "Tool"));
+        Check("lists add up to the sections", found2.Games.Sum(i => i.Size) == found2.Bytes[0] && found2.Apps.Sum(i => i.Size) == found2.Bytes[1]);
+        var tight = new DriveFigures { Name = big, Total = 1000, Free = 215 };
+        StorageScan.Scan(tight, big, detected.Concat(byHand), where, new string[0], StorageScan.List, p => { }, () => false, StorageScan.Libraries(detected, byHand));
+        Check("lists scaled down with the sections", tight.Games.Sum(i => i.Size) <= tight.Bytes[0] && tight.Apps.Sum(i => i.Size) <= tight.Bytes[1] && tight.Games[0].Size < 600);
+        Check("libraries recognised", new[] { @"D:\SteamLibrary\steamapps\common", @"C:\XboxGames", @"C:\Riot Games\", @"C:\Program Files\EA Games" }.All(StorageScan.IsLibrary)
+            && !new[] { @"C:\common", @"D:\steamapps\workshop", @"D:\Epic\Game", "" }.Any(StorageScan.IsLibrary));
+        var kinds = StorageScan.Libraries(new[] { @"D:\Epic\Game", @"C:\XboxGames" }, new[] { @"d:\epic\game", @"E:\Games", @"C:\Users\a\FiveM\FiveM.app" });
+        Check("single games not treated as libraries", kinds.SequenceEqual(new[] { @"C:\XboxGames", @"E:\Games" }));
+
+        // ---- Unusual launcher paths
+        Check("recorded paths tidied", StorageScan.Clean("  \"C:\\Games\\One\"  ") == @"C:\Games\One" && StorageScan.Clean("bad\0path") == null && StorageScan.Clean(" \"\" ") == null && StorageScan.Clean(null) == null);
+        Check("unusable paths ignored without failing", !StorageScan.UsableGameFolder("/a\0b", new string[0]) && !StorageScan.UsableGameFolder(null, new string[0]) && StorageScan.UsableGameFolder(" /games/x ", new string[0]));
+        Check("folder matched to its drive", StorageScan.IsOn("/games/x", "/") && StorageScan.IsOn("/mnt/d/Games", "/mnt/d/") && !StorageScan.IsOn("/mnt/dd/Games", "/mnt/d") && !StorageScan.IsOn(@"\\server\share", "/mnt/d"));
+
+        // ---- Long folder names
+        Func<string, bool> twenty = t => t.Length <= 20;
+        string shortened = Shorten.Middle(@"D:\A very long folder\another one\Final Game", twenty);
+        Check("long path shortened in the middle", shortened.Length == 20 && shortened.StartsWith(@"D:\") && shortened.EndsWith("Final Game") && shortened.Contains("...") && Shorten.Middle("short", twenty) == "short");
+        Check("nothing fits: still safe", Shorten.Middle("abcdef", t => false) == "...");
+        Check("tooltip breaks between folders", Shorten.Lines(@"C:\aaaa\bbbb\cccc", 9) == "C:\\aaaa\\\nbbbb\\cccc");
 
         // ---- Colours
         Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));

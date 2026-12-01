@@ -33,6 +33,7 @@ namespace GamingToolkit
         Plan GetActivePlan();
         bool SetPlan(string guid);
         int? GetGameBarValue(string name);
+        bool GameBarValueIsUnusual(string name);        // present, but not stored as the usual number
         void SetGameBarValue(string name, int value);
         void DeleteGameBarValue(string name);
         string ServiceStatus(string name);              // null if the service does not exist
@@ -46,6 +47,7 @@ namespace GamingToolkit
         public const string HighPerf = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
         public const string Balanced = "381b4222-f694-41f0-9685-ff5bb260df2e";
         public const string GameBarPath = @"HKCU:\Software\Microsoft\GameBar";
+        public const string Unreadable = "Couldn't check";    // a service whose state cannot be read
 
         private readonly ISystem sys;
         public readonly string DataDir;
@@ -126,9 +128,15 @@ namespace GamingToolkit
 
         public void EnableGameMode()
         {
-            bool changed = false;
+            bool changed = false, skipped = false;
             foreach (string name in new[] { "AutoGameModeEnabled", "AllowAutoGameMode" })
             {
+                if (sys.GameBarValueIsUnusual(name))
+                {
+                    Fail("Game Mode: " + name + " is stored in an unexpected format, so it was left unchanged.");
+                    skipped = true;
+                    continue;
+                }
                 int? old = sys.GetGameBarValue(name);
                 if (old == 1) continue;
                 State s = LoadState();
@@ -141,14 +149,16 @@ namespace GamingToolkit
                 Report("Game Mode: " + name + " changed from " + (old.HasValue ? old.ToString() : "not set") + " to 1.");
                 changed = true;
             }
-            if (!changed) Output("Game Mode is already enabled.");
+            if (!changed && !skipped) Output("Game Mode is already enabled.");
         }
 
         // ---- Services
 
         public void StopService(string name)
         {
-            if (sys.ServiceStatus(name) != "Running") { Output(name + " is not running."); return; }
+            string state = sys.ServiceStatus(name);
+            if (state == Unreadable) { Fail("Could not check " + name + ", so it was left alone."); return; }
+            if (state != "Running") { Output(name + " is not running."); return; }
             List<string> dependents = AllDependents(name);
             State s = LoadState();
             var added = new List<string>();

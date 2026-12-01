@@ -38,7 +38,7 @@ namespace GamingToolkit
             fiveMBox = new PathBox { Dock = DockStyle.Fill, Margin = new Padding(3, 0, 3, 3) };
             var fiveMButtons = ButtonRow();
             AddSmallButton(fiveMButtons, "Browse...", BrowseFiveM);
-            AddSmallButton(fiveMButtons, "Reset to default", () => { settings.FiveMFolder = null; ForgetFiveMSize(); SaveSettings(); RefreshSettings(); });
+            AddSmallButton(fiveMButtons, "Reset to default", () => UseFiveMFolder(null));
 
             var dataButtons = ButtonRow();
             AddSmallButton(dataButtons, "Open log folder", OpenLogFolder);
@@ -173,11 +173,19 @@ namespace GamingToolkit
         {
             string folder = Cleaner.ResolveFiveM(chosen);
             if (folder == null) return "That does not look like a FiveM folder. Choose the folder called FiveM.app.";
+            UseFiveMFolder(folder);
+            return null;
+        }
+
+        // null goes back to the usual folder.
+        void UseFiveMFolder(string folder)
+        {
+            string before = settings.FiveMFolder;
             settings.FiveMFolder = folder;
             ForgetFiveMSize();
+            if (StorageScan.Tidy(before) != StorageScan.Tidy(folder)) StorageOutdated(before, folder);
             SaveSettings();
             RefreshSettings();
-            return null;
         }
 
         void BrowseFiveM()

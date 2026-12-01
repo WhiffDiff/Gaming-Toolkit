@@ -35,7 +35,8 @@ namespace GamingToolkit
             if (s.Highest - s.Current <= 1)
                 return new CheckResult(CheckLevel.Good, title, "Running at " + s.Current + " Hz", "This is the highest Windows lists for this screen at " + size + ".");
             return new CheckResult(CheckLevel.Warn, title, "Running at " + s.Current + " Hz, but " + s.Highest + " Hz is available",
-                "In Display settings, open Advanced display and choose " + s.Highest + " Hz for this screen (" + size + ").") { OffersDisplaySettings = true };
+                "In Display settings, open Advanced display and choose " + s.Highest + " Hz for this screen (" + size + "). " +
+                "On a laptop using Windows' dynamic refresh rate, a lower figure can be normal.") { OffersDisplaySettings = true };
         }
 
         public static IEnumerable<CheckResult> Screens(IList<ScreenInfo> screens)
