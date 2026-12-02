@@ -274,6 +274,55 @@ static class Tests
         Check("nothing fits: still safe", Shorten.Middle("abcdef", t => false) == "...");
         Check("tooltip breaks between folders", Shorten.Lines(@"C:\aaaa\bbbb\cccc", 9) == "C:\\aaaa\\\nbbbb\\cccc");
 
+        // ---- 1.1.2: Documents, unread folders, Store apps
+        string ztree = Path.Combine(dir, "ztree");
+        Action<string, int> zput = (name, size) => { string zf = Path.Combine(ztree, name); Directory.CreateDirectory(Path.GetDirectoryName(zf)); File.WriteAllBytes(zf, new byte[size]); };
+        zput("Documents/notes.txt", 10); zput("Documents/backup.zip", 200); zput("Documents/Sub/data.bin", 30); zput("Documents/clip.mp4", 400); zput("Documents/pic.jpg", 5);
+        zput("Elsewhere/backup.zip", 77); zput("Elsewhere/node_modules/a/pic.png", 66); zput("Elsewhere/.git/obj", 55); zput("Documents/node_modules/x.js", 44);
+        zput("AppData/Local/Google/Chrome/User Data/Default/Cache/Cache_Data/f_1", 900); zput("AppData/Local/Google/Chrome/User Data/Default/Preferences", 8);
+        zput("AppData/Local/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalState/c", 120); zput("AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/s", 40);
+        zput("AppData/Local/Packages/Microsoft.Windows.Search_cw5n1h2txyewy/s", 500); zput("AppData/Local/Packages/MicrosoftWindows.Client.Core_cw5n1h2txyewy/s", 300);
+        zput("AppData/Local/Packages/Microsoft.FlightSimulator_8wekyb3d8bbwe/LocalCache/Packages/big", 1000); zput("AppData/Local/Packages/Microsoft.MinecraftUWP_8wekyb3d8bbwe/games/w", 250);
+        zput("AppData/Local/Packages/loose.txt", 3);
+        zput("Hand/node_modules/lib/l", 15); zput("Hand/Game.exe", 100); zput("Hand/Cache_Data/c", 12);
+        var ztf = new DriveFigures { Name = ztree, Total = 1000000, Free = 1000 };
+        StorageScan.Scan(ztf, ztree, new[] { Path.Combine(ztree, "Hand") }, new[] { Path.Combine(ztree, "AppData/Local") }, new string[0], StorageScan.List, x => { }, () => false,
+            new string[0], new[] { Path.Combine(ztree, "Documents") });
+        Check("other file types in Documents count as documents", ztf.Bytes[(int)StoreKind.Documents] == 240);
+        Check("videos and photos in Documents keep their sections", ztf.Bytes[(int)StoreKind.Videos] == 400 && ztf.Bytes[(int)StoreKind.Photos] == 5);
+        Check("node_modules and .git not read outside games", ztf.Bytes[(int)StoreKind.Photos] == 5 && ztf.Bytes[(int)StoreKind.Documents] == 240);
+        Check("everything is read inside a game folder", told(ztf.Games).EndsWith("Hand=127"));
+        Check("browser caches not read", told(ztf.Apps).Contains("Google=8"));
+        Check("Store apps listed one by one", told(ztf.Apps) == "SpotifyMusic=120,WindowsTerminal=40,Google=8,Other files in Packages=3");
+        Check("Windows parts left in other", ztf.Bytes[(int)StoreKind.Apps] == 171);
+        Check("Store game data counted as games", told(ztf.Games) == "Microsoft Flight Simulator=1000,Minecraft=250,Hand=127");
+        Check("Store app names tidied", StorageScan.PackageName("SpotifyAB.SpotifyMusic_zpdnekdrzrea0") == "SpotifyMusic" && StorageScan.PackageName("5319275A.WhatsAppDesktop_cv1g1gvanyjgm") == "WhatsAppDesktop"
+            && StorageScan.PackageName("Plain_abc") == "Plain" && StorageScan.PackageName("_x") == "_x");
+        Check("Documents folders found", StorageScan.DocumentFolders().All(Path.IsPathRooted));
+
+        // ---- 1.1.2: the saved scan
+        string zfile = Path.Combine(dir, "zsaved", "scan.json"); Directory.CreateDirectory(Path.GetDirectoryName(zfile));
+        ztf.ScannedUsed = ztf.Used; ztf.ScannedOn = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
+        SavedScans.Save(zfile, new[] { ztf, new DriveFigures { Name = "D:", Total = 5 } });
+        var zback = SavedScans.Load(zfile);
+        Check("saved scan comes back", zback.Count == 1 && zback[0].Name == ztree && zback[0].FromSaved && zback[0].Bytes.SequenceEqual(ztf.Bytes) && told(zback[0].Games) == told(ztf.Games)
+            && told(zback[0].Apps) == told(ztf.Apps) && zback[0].Games[0].Folder == ztf.Games[0].Folder && zback[0].ScannedUsed == ztf.ScannedUsed && zback[0].ScannedOn == ztf.ScannedOn);
+        Check("saved scan is marked old", zback[0].Changed && !ztf.Changed && zback[0].Note.StartsWith("Saved scan from ") && zback[0].Note.Contains("2026") && zback[0].ListNote.Contains("Scan again") && zback[0].Brief.StartsWith("Saved scan"));
+        Check("fresh scan notes unchanged", new DriveFigures { Bytes = new long[6], Outdated = true }.Note.StartsWith("Changed since the scan"));
+        Func<string, int> zload = text => { File.WriteAllText(zfile, text); return SavedScans.Load(zfile).Count; };
+        Check("bad saved files ignored", zload("not json") == 0 && zload("") == 0 && zload("{}") == 0 && zload("{\"Version\":2,\"Drives\":[]}") == 0 && zload("[1,2]") == 0
+            && zload("{\"Version\":1,\"Drives\":[{\"Name\":\"X\",\"Total\":10,\"ScannedUsed\":1,\"Bytes\":[1,2,3]}]}") == 0
+            && zload("{\"Version\":1,\"Drives\":[null,{\"Name\":\"X\",\"Total\":10,\"ScannedUsed\":1,\"Bytes\":[1,2,3,4,5,-6]}]}") == 0
+            && zload("{\"Version\":1,\"Drives\":[{\"Name\":\"X\",\"Total\":10,\"ScannedUsed\":1,\"Bytes\":[1,2,3,4,5,6],\"On\":\"nonsense\",\"Games\":[null,{\"Name\":\"\",\"Size\":5},{\"Name\":\"A\",\"Size\":1},{\"Name\":\"B\",\"Size\":9}]}]}") == 1);
+        var zodd = SavedScans.Load(zfile)[0];
+        Check("odd saved items cleaned", zodd.ScannedOn == default(DateTime) && zodd.Games.Count == 2 && zodd.Games[0].Name == "B" && zodd.Apps.Count == 0 && zodd.Note.StartsWith("Saved scan:"));
+        File.Delete(zfile); Check("no saved file is fine", SavedScans.Load(zfile).Count == 0);
+        var zbig = new DriveFigures { Name = "Z", Total = 100, Free = 10, ScannedUsed = 90, Bytes = new long[6],
+            Games = Enumerable.Range(0, 3500).Select(i => new StoreItem { Name = "Game " + i, Folder = new string('x', 700), Size = 5000 - i }).ToList() };
+        SavedScans.Save(zfile, new[] { zbig });
+        var zlong = SavedScans.Load(zfile);
+        Check("large saved scan kept to the biggest", zlong.Count == 1 && zlong[0].Games.Count == 3000 && zlong[0].Games[0].Name == "Game 0" && new FileInfo(zfile).Length > 2000000);
+
         // ---- Colours
         Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));
         Func<Color, Color, double> contrast = (a, b) => { double x = Palette.Brightness(a), y = Palette.Brightness(b); return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05); };

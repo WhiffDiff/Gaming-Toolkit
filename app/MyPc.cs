@@ -21,8 +21,10 @@ namespace GamingToolkit
         Panel largestPanel;
         FlowLayoutPanel largestTabs;
         ScrollArea largestArea;
+        Label largestWarning;
         readonly StackPanel largestStack = new StackPanel();
         string largestDrive;
+        bool savedLoaded;
         StoreKind largestKind;
         FlowLayoutPanel pcButtons;
         ScrollArea perfArea, storeArea;
@@ -48,7 +50,9 @@ namespace GamingToolkit
             AddButton(largestTabs, "Games", () => ListLargest(largestDrive, StoreKind.Games));
             AddButton(largestTabs, "Apps", () => ListLargest(largestDrive, StoreKind.Apps));
             largestPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Visible = false };
-            largestPanel.Controls.Add(largestArea); largestPanel.Controls.Add(largestTabs);      // the tabs take the top first
+            largestWarning = new Label { Dock = DockStyle.Bottom, Height = 26, AutoSize = false, TextAlign = ContentAlignment.BottomLeft, Font = new Font("Segoe UI", 9f), Tag = "muted", Margin = Padding.Empty };
+            // The last added is docked first: the warning takes the bottom and the tabs the top, and the list gets the rest.
+            largestPanel.Controls.Add(largestArea); largestPanel.Controls.Add(largestTabs); largestPanel.Controls.Add(largestWarning);
             body.Controls.Add(diagText); body.Controls.Add(perfArea); body.Controls.Add(storeArea); body.Controls.Add(largestPanel);
 
             pcButtons = AddPage("My PC", "", body);
@@ -147,11 +151,39 @@ namespace GamingToolkit
             var drives = StorageScan.Drives().Select(d => d.Name).ToList();
             var detected = StorageScan.GameFolders(drives);
             if (fiveM != null) detected.Add(fiveM);      // chosen in Settings, so it counts as a game
-            return StorageScan.Scan(drive, drive.Name, detected.Concat(added), StorageScan.AppFolders(drives), StorageScan.Skipped(drive.Name), StorageScan.List, progress, cancelled, StorageScan.Libraries(detected, added));
+            return StorageScan.Scan(drive, drive.Name, detected.Concat(added), StorageScan.AppFolders(drives), StorageScan.Skipped(drive.Name), StorageScan.List, progress, cancelled, StorageScan.Libraries(detected, added), StorageScan.DocumentFolders());
         }
 
         // The drives with their space as it is now, and the sections from this session's scans.
-        List<DriveFigures> ShownDrives() { return driveSource().Select(Latest).ToList(); }
+        List<DriveFigures> ShownDrives() { LoadSaved(); return driveSource().Select(Latest).ToList(); }
+
+        // ---- The saved scan
+
+        string SavedFile { get { return Path.Combine(kit.DataDir, "storage-scan.json"); } }
+
+        // Brings back the last scan, once. It is shown as old until the drive is scanned again.
+        void LoadSaved()
+        {
+            if (savedLoaded) return;
+            savedLoaded = true;
+            foreach (DriveFigures drive in SavedScans.Load(SavedFile))
+                if (!scanned.ContainsKey(drive.Name)) scanned[drive.Name] = drive;
+        }
+
+        void SaveScans()
+        {
+            try { SavedScans.Save(SavedFile, scanned.Values); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (InvalidOperationException) { }
+        }
+
+        void ClearSavedScan()
+        {
+            bool had = scanned.Count > 0 || File.Exists(SavedFile);
+            ForgetStorage();
+            status.Text = had ? "Saved scan cleared." : "There is no saved scan.";
+        }
 
         DriveFigures Latest(DriveFigures now)
         {
@@ -258,8 +290,10 @@ namespace GamingToolkit
             if (finished && !run.Cancel)
             {
                 drive.ScannedUsed = drive.Used;
+                drive.ScannedOn = DateTime.UtcNow;
                 drive.Outdated = run.Stale;
                 scanned[drive.Name] = drive;
+                SaveScans();
             }
             string name = drive.Name.TrimEnd('\\');
             string message = problem != null ? "Storage scan of " + name + " failed: " + problem
@@ -275,8 +309,10 @@ namespace GamingToolkit
         void StorageOutdated(params string[] folders)
         {
             var changed = folders.Where(f => f != null).ToList();
+            bool any = false;
             foreach (DriveFigures drive in scanned.Values)
-                if (changed.Any(f => StorageScan.IsOn(f, drive.Name))) drive.Outdated = true;
+                if (changed.Any(f => StorageScan.IsOn(f, drive.Name))) { drive.Outdated = true; any = true; }
+            if (any) SaveScans();
             if (scan != null && changed.Any(f => StorageScan.IsOn(f, scan.Drive))) scan.Stale = true;
         }
 
@@ -310,7 +346,10 @@ namespace GamingToolkit
                 tabs[i].Tag = kinds[i] == largestKind ? "main" : "secondary";
             }
             ThemeControls(largestTabs);
-            var list = new ItemList(Items(drive), largestKind, drive.Changed ? "Changed since the scan. Go back to the drives and press Scan again to update this list." : null,
+            largestWarning.Text = largestKind == StoreKind.Games
+                ? "Delete at your own risk. It's safer to uninstall a game through its launcher or Windows."
+                : "Delete at your own risk. It's safer to uninstall an app through Windows Settings.";
+            var list = new ItemList(Items(drive), largestKind, drive.Changed ? drive.ListNote : null,
                 item => OpenItem(item.Folder), ShowError);
             ShowCards(largestStack, new Control[] { list });
             for (int i = 0; i < list.Buttons.Count; i++) tips.SetToolTip(list.Buttons[i], Shorten.Lines(list.Shown[i].Folder));
@@ -331,7 +370,7 @@ namespace GamingToolkit
             if (drive == null) return "";
             var items = Items(drive);
             var lines = new List<string> { DriveCard.Label(largestKind) + " on " + drive.Name.TrimEnd('\\') + ", largest first" };
-            if (drive.Changed) lines.Add("Changed since the scan.");
+            if (drive.Changed) lines.Add(drive.Brief);
             lines.AddRange(items.Take(ItemList.Most).Select(i => i.Name + ": " + DriveCard.Amount(i.Size)));
             if (items.Count > ItemList.Most) lines.Add((items.Count - ItemList.Most) + " more, " + DriveCard.Amount(items.Skip(ItemList.Most).Sum(i => i.Size)));
             if (items.Count == 0) lines.Add("None found.");
@@ -356,7 +395,7 @@ namespace GamingToolkit
                 if (d.Bytes == null) continue;
                 foreach (StoreKind kind in DriveCard.Order) lines.Add("  " + DriveCard.Label(kind) + ": " + DriveCard.Amount(d.Bytes[(int)kind]));
                 lines.Add("  Free space: " + DriveCard.Amount(d.Free));
-                if (d.Changed) lines.Add("  Changed since the scan.");
+                if (d.Changed) lines.Add("  " + d.Brief);
             }
             return string.Join(Environment.NewLine, lines);
         }
@@ -402,6 +441,9 @@ namespace GamingToolkit
         {
             CancelScan();
             scanned.Clear();
+            try { File.Delete(SavedFile); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             if (pcView == PcView.Largest) ShowPc(PcView.Storage);
             if (pcView == PcView.Storage) ShowDrives();
         }

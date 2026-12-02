@@ -43,6 +43,7 @@ namespace GamingToolkit
             var dataButtons = ButtonRow();
             AddSmallButton(dataButtons, "Open log folder", OpenLogFolder);
             AddSmallButton(dataButtons, "Clear log", ClearLog);
+            AddSmallButton(dataButtons, "Clear saved scan", ClearSavedScan);
             AddSmallButton(dataButtons, "Reset settings", ResetSettings);
 
             var left = Column(Card("Theme", themeChoice), updateSwitch, Card("When closing with changes active", closeChoice));

@@ -162,7 +162,6 @@ namespace GamingToolkit
         // These list what was found, once the drive has been scanned.
         public readonly RoundButton GamesButton = new RoundButton { Text = "Games", Tag = "secondary", Font = ButtonFont };
         public readonly RoundButton AppsButton = new RoundButton { Text = "Apps", Tag = "secondary", Font = ButtonFont };
-        public const string ChangedNote = "Changed since the scan: press Scan again to update the sections.";
         public event Action Pressed;
         public event Action<StoreKind> Listed;
         public bool CanList { get { return Figures.Bytes != null && !Scanning; } }
@@ -191,7 +190,7 @@ namespace GamingToolkit
             Button.AccessibleName = Button.Text + " " + Figures.Name;
             Button.Enabled = allowed && !cancelling;
             GamesButton.Visible = AppsButton.Visible = CanList;
-            AccessibleName = "Drive " + Figures.Name + " " + Summary() + (Figures.Changed && !Scanning ? ". " + ChangedNote : "");
+            AccessibleName = "Drive " + Figures.Name + " " + Summary() + (Figures.Changed && !Scanning ? ". " + Figures.Note : "");
             PlaceButton();
             Invalidate();
         }
@@ -230,10 +229,10 @@ namespace GamingToolkit
             return Draw.Px(86) + rows * Draw.Px(22) + Draw.Px(4) + (Figures.Changed ? NoteHeight(width) : 0);
         }
 
-        static int NoteHeight(int width)
+        int NoteHeight(int width)
         {
             using (var small = new Font("Segoe UI", 9.5f))
-                return TextRenderer.MeasureText(ChangedNote, small, new Size(Math.Max(60, width - Draw.Px(28)), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Draw.Px(4);
+                return TextRenderer.MeasureText(Figures.Note, small, new Size(Math.Max(60, width - Draw.Px(28)), int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Draw.Px(4);
         }
 
         // The buttons sit at the top right, in the order Games, Apps, Scan.
@@ -270,7 +269,7 @@ namespace GamingToolkit
             if (!Figures.Changed) return;
             int note = NoteHeight(Width);
             using (var small = new Font("Segoe UI", 9.5f))
-                TextRenderer.DrawText(g, ChangedNote, small, new Rectangle(left, Height - note - Draw.Px(4), width, note), Palette.Heading, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, Figures.Note, small, new Rectangle(left, Height - note - Draw.Px(4), width, note), Palette.Heading, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
         void DrawProgress(Graphics g, Rectangle area)

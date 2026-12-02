@@ -20,7 +20,7 @@ namespace GamingToolkit
 
     public static class Updates
     {
-        public const string Current = "1.1.1";          // must match the release tag, e.g. v1.1.1
+        public const string Current = "1.1.2";          // must match the release tag, e.g. v1.1.2
         public const string DownloadPage = "https://github.com/WhiffDiff/Gaming-Toolkit/releases/latest";
         public const string ProjectPage = "https://github.com/WhiffDiff/Gaming-Toolkit";
         public const string AssetName = "GamingToolkitApp.zip";

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -24,9 +25,17 @@ namespace GamingToolkit
         public List<StoreItem> Games, Apps;     // largest first
         public long ScannedUsed;                // the used space when it was scanned
         public bool Outdated;                   // the folders counted as games have changed since
+        public DateTime ScannedOn;              // when the scan finished, in UTC
+        public bool FromSaved;                  // read from the saved scan and not scanned since
         public long Used { get { return Math.Max(0, Total - Free); } }
         // Small changes happen all the time, so only more than 1 GB counts.
-        public bool Changed { get { return Bytes != null && (Outdated || Math.Abs(Used - ScannedUsed) > 1L << 30); } }
+        public bool Changed { get { return Bytes != null && (FromSaved || Outdated || Math.Abs(Used - ScannedUsed) > 1L << 30); } }
+
+        string When { get { return ScannedOn == default(DateTime) ? "" : " from " + ScannedOn.ToLocalTime().ToString("d MMM yyyy", CultureInfo.CurrentCulture); } }
+        // What to say about a scan that is out of date, on the drive card, above the list and in copied text.
+        public string Note { get { return FromSaved ? "Saved scan" + When + ": press Scan again to update the sections." : "Changed since the scan: press Scan again to update the sections."; } }
+        public string ListNote { get { return (FromSaved ? "Saved scan" + When + "." : "Changed since the scan.") + " Go back to the drives and press Scan again to update this list."; } }
+        public string Brief { get { return FromSaved ? "Saved scan" + When + "." : "Changed since the scan."; } }
     }
 
     // One item in a folder. Size is the space it takes on this PC.
@@ -68,6 +77,8 @@ namespace GamingToolkit
             public string Path; public StoreKind Kind;
             public StoreItem Item;
             public bool Several;        // each folder inside is a separate game or app
+            public bool Docs;           // in a Documents folder, where other file types are documents
+            public bool Packages;       // the folder of Microsoft Store apps, one folder for each
         }
 
         // Adds up the drive. Files in a game folder count as games, then files in an app folder as
@@ -75,12 +86,13 @@ namespace GamingToolkit
         // "Windows and other", which is the rest of the used space. "libraries" are the game folders
         // that hold many games; every other game folder is one game. Returns false if cancelled.
         public static bool Scan(DriveFigures drive, string root, IEnumerable<string> games, IEnumerable<string> apps, IEnumerable<string> skip,
-            Func<string, IEnumerable<FolderItem>> list, Action<int> progress, Func<bool> cancelled, IEnumerable<string> libraries = null)
+            Func<string, IEnumerable<FolderItem>> list, Action<int> progress, Func<bool> cancelled, IEnumerable<string> libraries = null, IEnumerable<string> documents = null)
         {
             var gameSet = new HashSet<string>(games.Select(Tidy));
             var appSet = new HashSet<string>(apps.Select(Tidy));
             var skipSet = new HashSet<string>(skip.Select(Tidy));
             var librarySet = new HashSet<string>((libraries ?? new string[0]).Select(Tidy));
+            var documentSet = new HashSet<string>((documents ?? new string[0]).Select(Tidy));
             var totals = new long[6];
             var parts = new List<KeyValuePair<StoreKind, StoreItem>>();
             Func<StoreKind, string, string, StoreItem> begin = (kind, name, folder) =>
@@ -93,7 +105,7 @@ namespace GamingToolkit
             Func<Place, string, string, Place> enter = (parent, path, name) =>
             {
                 string tidy = Tidy(path);
-                var place = new Place { Path = path, Kind = parent.Kind, Item = parent.Item };
+                var place = new Place { Path = path, Kind = parent.Kind, Item = parent.Item, Docs = parent.Docs || documentSet.Contains(tidy) };
                 bool gameRoot = gameSet.Contains(tidy), appRoot = appSet.Contains(tidy);
                 if (gameRoot)
                 {
@@ -101,6 +113,12 @@ namespace GamingToolkit
                     place.Item = place.Several ? null : begin(StoreKind.Games, RootName(path), path);
                 }
                 else if (parent.Kind != StoreKind.Games && appRoot) { place.Kind = StoreKind.Apps; place.Several = true; place.Item = null; }
+                else if (parent.Several && parent.Kind == StoreKind.Apps && IsPackages(path)) { place.Packages = true; place.Several = false; place.Item = null; }
+                else if (parent.Packages)
+                {
+                    place.Kind = IsGamePackage(name) ? StoreKind.Games : StoreKind.Apps;
+                    place.Item = begin(place.Kind, PackageName(name), path);
+                }
                 else if (parent.Several) place.Item = begin(parent.Kind, name, path);
                 return place;
             };
@@ -130,11 +148,14 @@ namespace GamingToolkit
                         if (item.IsFolder)
                         {
                             string path = Join(folder.Path, item.Name);
-                            if (!skipSet.Contains(Tidy(path))) waiting.Push(enter(folder, path, item.Name));
+                            if (skipSet.Contains(Tidy(path)) || IsNoise(item.Name, folder) || (folder.Packages && IsSystemPackage(item.Name))) continue;
+                            waiting.Push(enter(folder, path, item.Name));
                         }
                         else
                         {
-                            totals[(int)(folder.Kind != StoreKind.Other ? folder.Kind : KindOf(item.Name))] += item.Size;
+                            StoreKind sort = folder.Kind != StoreKind.Other ? folder.Kind : KindOf(item.Name);
+                            if (sort == StoreKind.Other && folder.Docs) sort = StoreKind.Documents;
+                            totals[(int)sort] += item.Size;
                             seen += item.Size;
                             if (folder.Kind == StoreKind.Other) continue;
                             StoreItem owner = folder.Item ?? loose ?? (loose = begin(folder.Kind, "Other files in " + RootName(folder.Path), folder.Path));
@@ -157,6 +178,68 @@ namespace GamingToolkit
             drive.Apps = Ranked(parts, StoreKind.Apps, scale);
             drive.Bytes = Settle(totals, drive.Used);
             return !cancelled();
+        }
+
+        // Folders full of small files that are never a game or app of their own. They are left in
+        // "Windows and other" without being read, which is a lot faster. Inside a game folder,
+        // including one you added, everything is read in full.
+        static bool IsNoise(string name, Place inside)
+        {
+            switch (name.ToLowerInvariant())
+            {
+                case "node_modules": case ".git": return inside.Kind == StoreKind.Other;
+                case "cache_data": case "cache2": case "code cache": case "gpucache": case "grshadercache": case "dawncache": case "shadercache": case "cachestorage":
+                    return inside.Kind != StoreKind.Games;      // browser caches
+                default: return false;
+            }
+        }
+
+        // ---- Microsoft Store apps
+
+        static bool IsPackages(string folder)
+        {
+            string[] steps = Steps(folder);
+            return steps.Length > 2 && steps[steps.Length - 1] == "packages" && steps[steps.Length - 2] == "local" && steps[steps.Length - 3] == "appdata";
+        }
+
+        // Parts of Windows itself, which stay in "Windows and other".
+        static bool IsSystemPackage(string folder)
+        {
+            string name = folder.ToLowerInvariant();
+            return name.StartsWith("microsoft.windows.") || name.StartsWith("microsoftwindows.") || name.StartsWith("windows.");
+        }
+
+        static bool IsGamePackage(string folder)
+        {
+            string name = folder.ToLowerInvariant();
+            return name.Contains("flightsimulator") || name.StartsWith("microsoft.minecraft");
+        }
+
+        // "SpotifyAB.SpotifyMusic_zpdnekdrzrea0" is shown as "SpotifyMusic".
+        public static string PackageName(string folder)
+        {
+            string id = folder.Split('_')[0];
+            string lower = id.ToLowerInvariant();
+            if (lower.Contains("flightsimulator")) return "Microsoft Flight Simulator";
+            if (lower.StartsWith("microsoft.minecraft")) return "Minecraft";
+            int dot = id.IndexOf('.');
+            return dot >= 0 && dot < id.Length - 1 ? id.Substring(dot + 1) : id.Length > 0 ? id : folder;
+        }
+
+        // Your Documents folders, wherever they have been moved to, such as into OneDrive.
+        public static List<string> DocumentFolders()
+        {
+            var found = new List<string>();
+            try { found.Add(Env(Environment.SpecialFolder.MyDocuments)); }
+            catch (ArgumentException) { }
+            foreach (string profile in Profiles())
+            {
+                found.Add(Path.Combine(profile, "Documents"));
+                try { foreach (string cloud in Directory.GetDirectories(profile, "OneDrive*")) found.Add(Path.Combine(cloud, "Documents")); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return found.Select(Clean).Where(f => f != null && Path.IsPathRooted(f) && !Tidy(f).EndsWith(":")).GroupBy(Tidy).Select(g => g.First()).ToList();
         }
 
         // Not Path.Combine, which refuses some names that can exist on a drive.
@@ -467,6 +550,75 @@ namespace GamingToolkit
                 try { if (d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0) result.Add(new DriveFigures { Name = d.Name, Total = d.TotalSize, Free = d.TotalFreeSpace }); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+            return result;
+        }
+    }
+
+    // The last scan of each drive, kept so it can be shown next time. It holds folder paths, so
+    // Settings has a button to delete it.
+    public static class SavedScans
+    {
+        public class SavedDrive
+        {
+            public string Name, On;
+            public long Total, ScannedUsed;
+            public bool Outdated;
+            public long[] Bytes;
+            public List<StoreItem> Games, Apps;
+        }
+        public class SavedFile { public int Version; public List<SavedDrive> Drives; }
+
+        const int MostItems = 3000;
+        static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; }
+        static List<StoreItem> Top(List<StoreItem> items) { return (items ?? new List<StoreItem>()).Take(MostItems).ToList(); }
+
+        public static void Save(string file, IEnumerable<DriveFigures> drives)
+        {
+            var data = new SavedFile
+            {
+                Version = 1,
+                Drives = drives.Where(d => d.Bytes != null).Select(d => new SavedDrive
+                {
+                    Name = d.Name, Total = d.Total, ScannedUsed = d.ScannedUsed, Outdated = d.Outdated, Bytes = d.Bytes,
+                    On = d.ScannedOn == default(DateTime) ? null : d.ScannedOn.ToUniversalTime().ToString("o", CultureInfo.InvariantCulture),
+                    Games = Top(d.Games), Apps = Top(d.Apps)
+                }).ToList()
+            };
+            string temp = file + ".tmp";
+            File.WriteAllText(temp, Json().Serialize(data));
+            if (File.Exists(file)) File.Replace(temp, file, null);
+            else File.Move(temp, file);
+        }
+
+        static List<StoreItem> Valid(List<StoreItem> items)
+        {
+            return (items ?? new List<StoreItem>()).Where(i => i != null && !string.IsNullOrEmpty(i.Name) && i.Size > 0).OrderByDescending(i => i.Size).ToList();
+        }
+
+        // Nothing wrong with the file can stop the app: whatever cannot be read is ignored.
+        public static List<DriveFigures> Load(string file)
+        {
+            var result = new List<DriveFigures>();
+            try
+            {
+                if (!File.Exists(file)) return result;
+                SavedFile data = Json().Deserialize<SavedFile>(File.ReadAllText(file));
+                if (data == null || data.Version != 1 || data.Drives == null) return result;
+                int kinds = Enum.GetValues(typeof(StoreKind)).Length;
+                foreach (SavedDrive d in data.Drives)
+                {
+                    if (d == null || string.IsNullOrEmpty(d.Name) || d.Total <= 0 || d.ScannedUsed < 0 || d.Bytes == null || d.Bytes.Length != kinds || d.Bytes.Any(b => b < 0)) continue;
+                    var figures = new DriveFigures
+                    {
+                        Name = d.Name, Total = d.Total, Free = Math.Max(0, d.Total - d.ScannedUsed), ScannedUsed = d.ScannedUsed,
+                        Outdated = d.Outdated, Bytes = d.Bytes, FromSaved = true, Games = Valid(d.Games), Apps = Valid(d.Apps)
+                    };
+                    DateTime when;
+                    if (DateTime.TryParse(d.On, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when)) figures.ScannedOn = when.ToUniversalTime();
+                    result.Add(figures);
+                }
+            }
+            catch (Exception) { return new List<DriveFigures>(); }
             return result;
         }
     }

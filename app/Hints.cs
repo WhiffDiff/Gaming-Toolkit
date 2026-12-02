@@ -50,6 +50,7 @@ namespace GamingToolkit
             { "Settings|Browse...", "Choose your FiveM.app folder." },
             { "Settings|Reset to default", "Goes back to the usual FiveM folder." },
             { "Settings|Open log folder", "Opens the folder holding the log and backups." },
+            { "Settings|Clear saved scan", "Deletes the saved storage scan, including the folder paths in it." },
             { "Settings|Clear log", "Deletes the history of changes. Restore backups are kept." },
             { "Settings|Reset settings", "Clears your choices, ticks and added apps. Restore backups are kept." },
             { "Settings|View on GitHub", "Opens the toolkit's web page." }
