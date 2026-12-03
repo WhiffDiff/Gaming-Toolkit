@@ -323,6 +323,13 @@ static class Tests
         var zlong = SavedScans.Load(zfile);
         Check("large saved scan kept to the biggest", zlong.Count == 1 && zlong[0].Games.Count == 3000 && zlong[0].Games[0].Name == "Game 0" && new FileInfo(zfile).Length > 2000000);
 
+        // ---- 1.1.3: motherboard name
+        Check("board named with its maker", Boards.Name("ASUSTeK COMPUTER INC.", "ROG STRIX B550-F GAMING") == "ASUSTeK COMPUTER INC. ROG STRIX B550-F GAMING");
+        Check("maker not repeated", Boards.Name("Micro-Star International Co., Ltd.", "Micro-Star International Co., Ltd. MAG B550") == "Micro-Star International Co., Ltd. MAG B550" && Boards.Name("gigabyte", "GIGABYTE B550 AORUS") == "GIGABYTE B550 AORUS");
+        Check("placeholder text ignored", Boards.Name("To be filled by O.E.M.", "To Be Filled By O.E.M.") == Boards.Unknown && Boards.Name("Default string", "Default string") == "Not reported by this PC" && Boards.Name("System manufacturer", "System Product Name") == Boards.Unknown);
+        Check("half a name still shown", Boards.Name("Dell Inc.", "To be filled by O.E.M.") == "Dell Inc." && Boards.Name("", "B550M DS3H") == "B550M DS3H" && Boards.Name(null, null) == Boards.Unknown);
+        Check("spaces tidied", Boards.Name("  ASRock  ", "B450M \t Pro4  ") == "ASRock B450M Pro4");
+
         // ---- Colours
         Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));
         Func<Color, Color, double> contrast = (a, b) => { double x = Palette.Brightness(a), y = Palette.Brightness(b); return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05); };

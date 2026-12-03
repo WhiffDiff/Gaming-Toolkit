@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Management;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 
 namespace GamingToolkit
 {
@@ -68,6 +69,29 @@ namespace GamingToolkit
                 return new CheckResult(CheckLevel.Good, title, running + " (" + kind + ")", "Above the common default speeds. Check it matches the speed on your RAM's box.");
             return new CheckResult(CheckLevel.Warn, title, running + (usual.Contains(speed) ? ", a common default " + kind + " speed" : ", a low speed for " + kind),
                 "If your RAM is rated higher, turn on XMP, DOCP or EXPO in the BIOS. Switch it off again if your PC becomes unstable. Some laptops and prebuilt PCs have no such option.");
+        }
+    }
+
+    // Names the motherboard from what Windows records, which some PCs leave as placeholder text.
+    public static class Boards
+    {
+        public const string Unknown = "Not reported by this PC";
+
+        static readonly string[] Placeholders = { "to be filled by o.e.m.", "default string", "system product name", "system manufacturer", "not applicable", "not specified", "none", "unknown", "o.e.m.", "oem", "base board", "type1productconfigid" };
+
+        static string Tidy(string text)
+        {
+            string clean = Regex.Replace(text ?? "", @"\s+", " ").Trim();
+            return Placeholders.Contains(clean.ToLowerInvariant()) ? "" : clean;
+        }
+
+        // "ASUSTeK COMPUTER INC." with "ROG STRIX B550-F GAMING" gives "ASUSTeK COMPUTER INC. ROG STRIX B550-F GAMING".
+        public static string Name(string maker, string model)
+        {
+            maker = Tidy(maker); model = Tidy(model);
+            if (model.Length == 0) return maker.Length == 0 ? Unknown : maker;
+            if (maker.Length == 0 || model.StartsWith(maker, StringComparison.OrdinalIgnoreCase)) return model;
+            return maker + " " + model;
         }
     }
 

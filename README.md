@@ -21,7 +21,7 @@ An all-in-one Windows app to get your PC ready to play, then put your settings b
 | ❎ **Close apps** | Choose apps to close, including background apps. Search, sort by name or memory, and add your own |
 | ⚙️ **Services** | Temporarily stop optional Windows services |
 | 🧹 **Clean up** | Clear temporary files, shader, thumbnail and FiveM caches, and the Recycle Bin |
-| 🖥️ **My PC** | PC details, performance check and storage view |
+| 🖥️ **My PC** | PC details including your motherboard, a performance check and a storage view |
 | 🌐 **Network** | Test your connection, flush DNS, show your configuration or reset Winsock |
 | ↩️ **Undo changes** | Restore your power plan, services and Game Mode |
 | 🎨 **Settings** | Light or dark theme, background and progress bar colours, FiveM folder and more |
@@ -35,7 +35,9 @@ An all-in-one Windows app to get your PC ready to play, then put your settings b
 ### 💾 Storage view
 
 - Shows how much space Games, Apps, Videos, Photos and Documents use on each drive
+- Lists your largest games and apps, with a button to open each folder
 - Scans only when you ask, and can be cancelled
+- Remembers your last scan and shows it next time, marked as old until you scan again
 - Lets you add game folders that it misses
 - Figures are estimates. Nothing is changed or deleted
 
@@ -54,7 +56,7 @@ It doesn't:
 - Checks GitHub for updates when it opens (you can turn this off in Settings) or when you ask
 - Downloads an update only if you agree, then checks the file before saving it
 - Contacts your router and public test addresses when you run a connection test
-- Keeps its settings, log and restore backups in `%LOCALAPPDATA%\GamingToolkit`
+- Keeps its settings, log, restore backups and your last storage scan in `%LOCALAPPDATA%\GamingToolkit`. The saved scan includes folder paths, and **Clear saved scan** in Settings deletes it
 
 ## ⚠️ Before you use it
 

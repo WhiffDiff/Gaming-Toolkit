@@ -316,6 +316,10 @@ namespace GamingToolkit
                         line("CPU     : " + Convert.ToString(c["Name"]).Trim() + " (" + c["NumberOfCores"] + " cores / " + c["NumberOfLogicalProcessors"] + " threads)");
                 },
                 () => {
+                    var board = Query("SELECT Manufacturer, Product FROM Win32_BaseBoard").FirstOrDefault();
+                    line("Board   : " + (board == null ? Boards.Unknown : Boards.Name(Convert.ToString(board["Manufacturer"]), Convert.ToString(board["Product"]))));
+                },
+                () => {
                     foreach (var g in Query("SELECT Name, DriverVersion FROM Win32_VideoController"))
                         line("GPU     : " + g["Name"] + " (Windows driver " + g["DriverVersion"] + ")");
                     string smi = System32("nvidia-smi.exe"), text;
