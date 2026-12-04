@@ -12,7 +12,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Gaming Optimisation Toolkit")]
 [assembly: AssemblyProduct("Gaming Optimisation Toolkit")]
-[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyVersion("1.1.4.0")]
 
 namespace GamingToolkit
 {
@@ -240,6 +240,9 @@ namespace GamingToolkit
             appBody.Controls.Add(tickedLabel, 0, 1);
             var a = AddPage("Close apps", "Tick apps to close while gaming; ticked apps stay listed. Click Application or Memory to sort.", appBody);
             AddButton(a, "Close ticked apps", CloseApps);
+            AddButton(a, "Tick suggested", TickSuggested);
+            AddButton(a, "Tick all", TickAll);
+            AddButton(a, "Untick all", UntickAll);
             AddButton(a, "Add app...", AddApp);
             AddButton(a, "Remove added app", RemoveApp);
             AddButton(a, "Refresh", RefreshTab);

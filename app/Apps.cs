@@ -40,6 +40,29 @@ namespace GamingToolkit
         }
     }
 
+    // Which apps Tick suggested ticks. Only well-known apps are ever suggested, so a program that is not
+    // recognised is left for you to choose.
+    public static class Suggestions
+    {
+        // Process names, as Windows lists them without .exe.
+        static readonly string[] Wanted = {
+            "chrome", "msedge", "firefox", "brave", "opera", "vivaldi",                                         // browsers
+            "teams", "ms-teams", "slack", "zoom", "skype", "whatsapp", "whatsapp.root", "telegram", "signal",   // chat and meetings
+            "onedrive", "dropbox", "googledrivefs",                                                             // cloud sync
+            "spotify", "creative cloud" };
+
+        // Software for microphones, mice, keyboards and similar. Closing it can switch a device off or reset its settings.
+        static readonly string[] Devices = { "goxlr", "lghub", "g hub", "logitech", "razer", "synapse", "icue", "corsair", "steelseries", "elgato", "stream deck", "wave link", "nzxt", "wootility" };
+
+        public static bool Suggested(string name, IEnumerable<string> processes, bool unsure)
+        {
+            if (unsure) return false;
+            var names = processes.Select(p => (p ?? "").ToLowerInvariant()).Concat(new[] { (name ?? "").ToLowerInvariant() }).ToList();
+            if (names.Any(n => Devices.Any(d => n.Contains(d)))) return false;
+            return names.Any(n => Wanted.Contains(n)) || names.Contains("adobe background apps");
+        }
+    }
+
     public partial class MainForm
     {
         static readonly AppEntry[] Apps = {
@@ -56,6 +79,7 @@ namespace GamingToolkit
 
         readonly HashSet<string> unsure = new HashSet<string>();
         Label tickedLabel;
+        bool bulk;                  // ticking many at once, so the list is saved once at the end
 
         static string WindowsFolder { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
 
@@ -178,6 +202,49 @@ namespace GamingToolkit
                 : count + ", using about " + Cleaner.Size(running.Sum(r => r.Memory)) + (off > 0 ? " (" + off + " not running)" : "");
         }
 
+        // ---- Ticking several at once
+
+        // Ticks or unticks the apps on show, so a search narrows what these buttons touch.
+        // Programs that share a name are never ticked this way, as they would only be left alone.
+        void SetTicks(Func<AppEntry, bool> chosen, bool value, Func<int, int, string> report)
+        {
+            var rows = appList.View.Where(r => !r.Header && r.Tag is AppEntry).ToList();
+            var matching = rows.Where(r => chosen((AppEntry)r.Tag) && (!value || !((AppEntry)r.Tag).Unsure)).ToList();
+            int changed = 0;
+            bulk = true;
+            try
+            {
+                foreach (Row row in matching)
+                    if (row.Checked != value) { row.Checked = value; changed++; }
+            }
+            finally { bulk = false; }
+            if (changed > 0) SaveSettings();
+            UpdateTicked();
+            // Programs that share a name can be listed separately once they are unticked.
+            if (!value && IsHandleCreated && matching.Any(r => ((AppEntry)r.Tag).Unsure)) BeginInvoke((Action)RefreshTab);
+            if (!busy) status.Text = report(matching.Count, changed);
+        }
+
+        static string Apps_(int n) { return n + (n == 1 ? " app" : " apps"); }
+
+        void TickSuggested()
+        {
+            SetTicks(a => Suggestions.Suggested(a.Name, a.Processes, a.Unsure), true, (found, changed) =>
+                found == 0 ? "None of the apps shown are on the suggested list."
+                : changed == 0 ? "The suggested apps are already ticked."
+                : "Ticked " + Apps_(changed) + ". Check the list, then press Close ticked apps.");
+        }
+
+        void TickAll()
+        {
+            SetTicks(a => true, true, (found, changed) => changed == 0 ? "Everything shown is already ticked." : "Ticked " + Apps_(changed) + ".");
+        }
+
+        void UntickAll()
+        {
+            SetTicks(a => true, false, (found, changed) => changed == 0 ? "No apps were ticked." : "Unticked " + Apps_(changed) + ".");
+        }
+
         // Kept between refreshes. A description is read again only if the program file changes.
         static readonly DescriptionCache descriptions = new DescriptionCache(Describing, File.GetLastWriteTimeUtc);
 
@@ -217,6 +284,7 @@ namespace GamingToolkit
             if (row.Checked) Settings.Tick(settings.BackgroundApps, app.Name, app.Background);
             else { settings.Custom.RemoveAll(c => c.Auto && c.Name == app.Name); skippedApps.Remove(app.Name); }
             Settings.Tick(settings.Apps, app.Name, row.Checked);
+            if (bulk) return;
             SaveSettings();
             UpdateTicked();
             // The two programs can now be listed separately. Done afterwards, as the list is still busy with this row.

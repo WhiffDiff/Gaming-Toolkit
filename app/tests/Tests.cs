@@ -330,6 +330,16 @@ static class Tests
         Check("half a name still shown", Boards.Name("Dell Inc.", "To be filled by O.E.M.") == "Dell Inc." && Boards.Name("", "B550M DS3H") == "B550M DS3H" && Boards.Name(null, null) == Boards.Unknown);
         Check("spaces tidied", Boards.Name("  ASRock  ", "B450M \t Pro4  ") == "ASRock B450M Pro4");
 
+        // ---- 1.1.4: suggested apps to close
+        Func<string, string, bool> suggested = (name, procs) => Suggestions.Suggested(name, procs.Split(','), false);
+        Check("browsers, chat, cloud sync and Spotify suggested", suggested("Google Chrome", "chrome") && suggested("Microsoft Edge", "msedge") && suggested("Mozilla Firefox", "firefox") && suggested("Slack", "slack")
+            && suggested("Microsoft Teams", "ms-teams") && suggested("Microsoft OneDrive", "OneDrive") && suggested("Dropbox", "Dropbox") && suggested("Spotify", "Spotify") && suggested("Adobe background apps", "Creative Cloud,CCXProcess"));
+        Check("GoXLR and G HUB never suggested", !suggested("GoXLR App", "GoXLR App") && !suggested("GoXLR", "goxlr") && !suggested("GOXLR Control Panel", "GoXLR Control Panel") && !suggested("Logitech G HUB", "lghub")
+            && !suggested("G HUB", "lghub_agent") && !suggested("Logitech Gaming Software", "LCore"));
+        Check("other device software never suggested", new[] { "Razer Synapse|RazerCentralService", "Corsair iCUE|iCUE", "SteelSeries GG|SteelSeriesGG", "Elgato Wave Link|WaveLink", "Stream Deck|StreamDeck", "NZXT CAM|NZXT CAM", "Wootility|wootility" }.All(x => !suggested(x.Split('|')[0], x.Split('|')[1])));
+        Check("launchers, Discord and unknown programs not suggested", new[] { "Steam|steam,steamwebhelper", "Epic Games Launcher|EpicGamesLauncher", "Discord|Discord", "EA app|EADesktop", "Battle.net|Battle.net", "My Tool|mytool" }.All(x => !suggested(x.Split('|')[0], x.Split('|')[1])));
+        Check("a device name beats a suggested one", !suggested("Google Chrome", "chrome,lghub") && !Suggestions.Suggested("Spotify", new[] { "Spotify" }, true) && !Suggestions.Suggested(null, new string[] { null }, false));
+
         // ---- Colours
         Check("purple unchanged", Palette.Tint(Color.FromArgb(130, 80, 210), "Purple") == Color.FromArgb(130, 80, 210));
         Func<Color, Color, double> contrast = (a, b) => { double x = Palette.Brightness(a), y = Palette.Brightness(b); return (Math.Max(x, y) + .05) / (Math.Min(x, y) + .05); };

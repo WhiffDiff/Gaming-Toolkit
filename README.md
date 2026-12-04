@@ -18,7 +18,7 @@ An all-in-one Windows app to get your PC ready to play, then put your settings b
 |---|---|
 | ⚡ **Game ready** | Applies your chosen apps, services, power plan and Game Mode in one go, with the option to skip any app or service |
 | 🔌 **Power** | Switch between High performance and Balanced, and turn on Game Mode |
-| ❎ **Close apps** | Choose apps to close, including background apps. Search, sort by name or memory, and add your own |
+| ❎ **Close apps** | Choose apps to close, including background apps. Search, sort by name or memory, and add your own. **Tick suggested** picks well-known safe-to-close apps (browsers, chat and cloud apps) and never mic, mouse or other device software; **Tick all** and **Untick all** are there too |
 | ⚙️ **Services** | Temporarily stop optional Windows services |
 | 🧹 **Clean up** | Clear temporary files, shader, thumbnail and FiveM caches, and the Recycle Bin |
 | 🖥️ **My PC** | PC details including your motherboard, a performance check and a storage view |
